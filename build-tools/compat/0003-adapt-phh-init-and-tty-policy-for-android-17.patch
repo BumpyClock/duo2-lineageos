@@ -1,0 +1,101 @@
+From 1541f5c5215502b9af160ce5e72a261e8e179a79 Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 12:26:34 -0800
+Subject: [PATCH] Adapt PHH init service declarations and tty policy to Android
+ 17
+
+Apply the explicit identities from the upstream init verifier fix to the services used in this product. Android 17 removed the shell_devpts SELinux type. Drop the two rules for the old private terminal type on this build without PHH superuser.
+---
+ cmds/evgrab.rc             | 1 +
+ cmds/oplus-alert-slider.rc | 1 +
+ files/adbd.rc              | 1 +
+ ota/phh-ota.rc             | 1 +
+ sepolicy/su.te             | 2 --
+ vndk.rc                    | 2 ++
+ 6 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/cmds/evgrab.rc b/cmds/evgrab.rc
+index adf0ff4..67f3494 100644
+--- a/cmds/evgrab.rc
++++ b/cmds/evgrab.rc
+@@ -2,6 +2,7 @@ on property:sys.boot_completed=1
+     start phh_evgrab
+ 
+ service phh_evgrab /system/bin/evgrab
++    user root
+     seclabel u:r:phhsu_daemon:s0
+     disabled
+     oneshot
+diff --git a/cmds/oplus-alert-slider.rc b/cmds/oplus-alert-slider.rc
+index e895b5a..5476af4 100644
+--- a/cmds/oplus-alert-slider.rc
++++ b/cmds/oplus-alert-slider.rc
+@@ -1,4 +1,5 @@
+ service phhoplus-alert-slider /system/bin/oplus-alert-slider
++    user root
+     seclabel u:r:phhsu_daemon:s0
+     oneshot
+     class main
+diff --git a/files/adbd.rc b/files/adbd.rc
+index 55b3311..f3baf2e 100644
+--- a/files/adbd.rc
++++ b/files/adbd.rc
+@@ -1,4 +1,5 @@
+ service adbd_system /system/bin/adbd --root_seclabel=u:r:su:s0
++    user root
+ 	class core
+ 	socket adbd stream 660 system system
+ 	disabled
+diff --git a/ota/phh-ota.rc b/ota/phh-ota.rc
+index c6c5814..d5a83a1 100644
+--- a/ota/phh-ota.rc
++++ b/ota/phh-ota.rc
+@@ -1,4 +1,5 @@
+ service phh-ota-make /system/bin/phh-ota new-slot
++    user root
+ 	seclabel u:r:phhsu_daemon:s0
+ 	disabled
+ 	oneshot
+diff --git a/sepolicy/su.te b/sepolicy/su.te
+index f8829cd..93d96a5 100644
+--- a/sepolicy/su.te
++++ b/sepolicy/su.te
+@@ -33,7 +33,6 @@ allow phhsu_daemon { system_api_service app_api_service system_server_service }:
+ allow system_server phhsu_daemon:fifo_file { read write getattr };
+ allow system_server phhsu_daemon:fd use;
+ allow system_server phhsu_daemon:binder { call transfer };
+-allow system_server shell_devpts:chr_file { read write };
+ 
+ # Add su to various domains
+ net_domain(phhsu_daemon)
+@@ -70,7 +69,6 @@ allow { phhsu_daemon shell } rootfs:file { rwx_file_perms create rename setattr
+ allow { phhsu_daemon shell } rootfs:dir rw_dir_perms;
+ allow phhsu_daemon asec_apk_file:dir rw_dir_perms;
+ 
+-allow phhsu_daemon shell_devpts:chr_file rw_file_perms;
+ 
+ allow phhsu_daemon app_data_file:dir rw_dir_perms;
+ allow phhsu_daemon app_data_file:file { rwx_file_perms create rename setattr unlink };
+diff --git a/vndk.rc b/vndk.rc
+index 2f56680..5c41f01 100644
+--- a/vndk.rc
++++ b/vndk.rc
+@@ -13,6 +13,7 @@ on early-boot
+     exec - root -- /system/bin/phh-on-data.sh
+ 
+ service phh_on_boot /system/bin/phh-on-boot.sh
++    user root
+     oneshot
+     disabled
+ 
+@@ -107,6 +108,7 @@ on property:persist.sys.phh.dynamic_fps=*
+ 
+ # Set watchdog timer to 30 seconds and pet it every 10 seconds to get a 20 second margin
+ service watchdogd-gsi /system/bin/watchdogd 10 20
++    user root
+     class core
+     oneshot
+     disabled
+-- 
+2.43.0
+

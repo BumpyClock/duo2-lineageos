@@ -1,0 +1,73 @@
+From 2c797c0cca604d7156fd3d0b4c9ec7a0cacb3f2b Mon Sep 17 00:00:00 2001
+From: Duo 2 local build <duo@localhost>
+Date: Sun, 29 Nov 2026 20:15:31 -0800
+Subject: [PATCH] netd: preserve Android 17 packet filters on 5.4 kernels
+
+Install cgroup ingress and egress variants with native accounting and UID firewall checks. On kernels without peer socket lookup, conservatively reject loopback access that requires identifying the receiver while cross-profile checks are enabled.
+---
+ bpf/progs/netd.c | 28 +++++++++++++++++++++++++++-
+ 1 file changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/bpf/progs/netd.c b/bpf/progs/netd.c
+index e4cd7c9..ca13d63 100644
+--- a/bpf/progs/netd.c
++++ b/bpf/progs/netd.c
+@@ -664,6 +664,17 @@ procedure bool should_block_loopback_access(const SkbIpPacketData *const packet_
+ 
+ #define LOOPBACK_CACHE_EXPIRATION_NS (10ULL * 1000ULL * 1000ULL) // 10ms
+ 
++// Stock 5.4 cgroup/skb cannot look up the receiving socket. A sender with
++// unconditional cross-profile permission is safe regardless of the receiver.
++procedure bool should_block_loopback_without_peer(const SkbIpPacketData *const packet,
++                                                  const uint32_t sender_uid) {
++    if (!loopback_checks_enabled() || is_system_uid(sender_uid)) return false;
++    if (packet->ip_proto != IPPROTO_UDP &&
++        (packet->ip_proto != IPPROTO_TCP || !(packet->tcp_flags & TCP_FLAG8_SYN))) return false;
++    uint32_t permissions = get_chunk_permissions(sender_uid);
++    return !(permissions & PERMISSION_BIT_INTERACT_ACROSS_USERS_FULL);
++}
++
+ procedure bool should_block_loopback_access_cached(const SkbIpPacketData *const packet_data,
+                                             struct __sk_buff *const skb,
+                                             const uint32_t sender_uid) {
+@@ -908,7 +919,10 @@ function int bpf_traffic_account(struct __sk_buff* skb,
+ 
+     if (API_IS_AT_LEAST(lvl, 25Q4) && parsed && (match != DROP) && egress.egress
+         && skb->ifindex == 1) {
+-        if (should_block_loopback_access_cached(&packet_data, skb, sock_uid)) {
++        bool deny = KVER_IS_AT_LEAST(kver, 5, 10)
++                        ? should_block_loopback_access_cached(&packet_data, skb, sock_uid)
++                        : should_block_loopback_without_peer(&packet_data, sock_uid);
++        if (deny) {
+             match = DROP;
+         }
+     }
+@@ -970,6 +984,12 @@ function int bpf_traffic_account(struct __sk_buff* skb,
+ 
+ // ----- ingress/stats -----
+ 
++// Android 17 on the Duo 2 retains the vendor 5.4 kernel.
++DEFINE_NETD_BPF_PROG_RANGES(ingress, stats, 5_4, 5_10, 26Q2, MAXAPI)
++(struct __sk_buff* skb) {
++    return bpf_traffic_account(skb, INGRESS, KVER_5_4, API(26Q2));
++}
++
+ // Android 26Q2+ 6.18+ (full featured + without tcpAccECN)
+ DEFINE_NETD_BPF_PROG_RANGES(ingress, stats, 6_18, INF, 26Q2, MAXAPI)
+ (struct __sk_buff* skb) {
+@@ -1033,6 +1053,12 @@ DEFINE_NETD_BPF_PROG_RANGES(ingress, stats, 4_9, 4_19, T, V)
+ 
+ // ----- egress/stats -----
+ 
++// Android 17 on the Duo 2 retains the vendor 5.4 kernel.
++DEFINE_NETD_BPF_PROG_RANGES(egress, stats, 5_4, 5_10, 26Q2, MAXAPI)
++(struct __sk_buff* skb) {
++    return bpf_traffic_account(skb, EGRESS, KVER_5_4, API(26Q2));
++}
++
+ // Android 26Q2+ 6.1+ (full featured)
+ DEFINE_NETD_BPF_PROG_RANGES(egress, stats, 6_1, INF, 26Q2, MAXAPI)
+ (struct __sk_buff* skb) {
+-- 
+2.43.0
+

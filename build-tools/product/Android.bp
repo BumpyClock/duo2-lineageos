@@ -1,0 +1,34 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+android_app_import {
+    name: "DuoCamera",
+    apk: "Camera-94.apk",
+    presigned: true,
+    preprocessed: true,
+    system_ext_specific: true,
+    optional_uses_libs: ["androidx.camera.extensions.impl"],
+    overrides: ["Aperture", "Camera2"],
+}
+
+prebuilt_etc {
+    name: "duo2_camera_components.xml",
+    src: "duo2_camera_components.xml",
+    sub_dir: "sysconfig",
+    system_ext_specific: true,
+}
+
+kernel_config {
+    name: "duo2_kernel_r_5_4",
+    srcs: ["kernel/android-base.config", "kernel/non_debuggable.config"],
+    debuggable_srcs: ["kernel/android-base.config"],
+    meta: "kernel/android-base-conditional.xml",
+}
+
+vintf_compatibility_matrix {
+    name: "duo2_framework_compatibility_matrix.5.xml",
+    stem: "compatibility_matrix.5.xml",
+    srcs: ["compatibility_matrix.5.xml"],
+    kernel_configs: ["duo2_kernel_r_5_4"],
+}

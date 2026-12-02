@@ -1,0 +1,1370 @@
+Project: LineageOS/android_packages_apps_Settings
+Base: 36bc9693eeafa68dd303f47a1dd8ed3ca5aa1a76
+
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index e45bc1b23bf66abe198c3c9aac4d468cc21cc028..e9c0fa6659fd6621d85b31aecba1a30996eeb91b 100644
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -237,6 +237,16 @@
+             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
+         </activity-alias>
+ 
++        <receiver
++            android:name=".duo.DuoPenChargingInitializer"
++            android:directBootAware="true"
++            android:exported="false">
++            <intent-filter>
++                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
++                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
++            </intent-filter>
++        </receiver>
++
+         <receiver android:name=".SettingsInitialize"
+             android:exported="true">
+             <intent-filter>
+diff --git a/res/drawable/ic_duo_screens.xml b/res/drawable/ic_duo_screens.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..54480e6fc80af4db9ac91622b53c796d50a9b682
+--- /dev/null
++++ b/res/drawable/ic_duo_screens.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24"
++    android:tint="?android:attr/colorControlNormal">
++    <path android:fillColor="@android:color/transparent"
++        android:strokeColor="@android:color/white"
++        android:strokeWidth="1.7"
++        android:strokeLineJoin="round"
++        android:pathData="M3,5.5L10.7,6.2L10.7,19L3,18.3ZM13.3,6.2L21,5.5L21,18.3L13.3,19Z" />
++</vector>
+diff --git a/res/drawable/ic_homepage_duo_screens.xml b/res/drawable/ic_homepage_duo_screens.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..b38256c732ea2763a4e4167c65f13f766dbf7c54
+--- /dev/null
++++ b/res/drawable/ic_homepage_duo_screens.xml
+@@ -0,0 +1,33 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  Copyright (C) 2018 The Android Open Source Project
++
++  Licensed under the Apache License, Version 2.0 (the "License");
++  you may not use this file except in compliance with the License.
++  You may obtain a copy of the License at
++
++       http://www.apache.org/licenses/LICENSE-2.0
++
++  Unless required by applicable law or agreed to in writing, software
++  distributed under the License is distributed on an "AS IS" BASIS,
++  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++  See the License for the specific language governing permissions and
++  limitations under the License.
++  -->
++
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++
++    <item>
++        <com.android.settingslib.widget.AdaptiveIconShapeDrawable
++            android:width="@dimen/dashboard_tile_image_size"
++            android:height="@dimen/dashboard_tile_image_size"
++            android:color="@color/homepage_display_background" />
++    </item>
++
++    <item
++        android:width="@dimen/dashboard_tile_foreground_image_size"
++        android:height="@dimen/dashboard_tile_foreground_image_size"
++        android:start="@dimen/dashboard_tile_foreground_image_inset"
++        android:top="@dimen/dashboard_tile_foreground_image_inset"
++        android:drawable="@drawable/ic_duo_screens" />
++</layer-list>
+diff --git a/res/values/duo_closed_power.xml b/res/values/duo_closed_power.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..786083c754b2183d6d89d3fe9b5f39df726748b3
+--- /dev/null
++++ b/res/values/duo_closed_power.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="duo_power_title">Camera and flashlight</string>
++    <string name="duo_power_use">Use power button for Camera and flashlight</string>
++    <string name="duo_power_open_description">Press the power button twice to open Camera when your Surface Duo is open.</string>
++    <string name="duo_power_wallet_description">Wallet is assigned to the power button. Turning this on assigns it to Camera.</string>
++    <string name="duo_power_when_closed">When device is closed</string>
++    <string-array name="duo_power_actions">
++        <item>Open camera</item>
++        <item>Toggle flashlight</item>
++    </string-array>
++    <string-array name="duo_power_values" translatable="false">
++        <item>1</item>
++        <item>2</item>
++    </string-array>
++</resources>
+diff --git a/res/values/duo_features_strings.xml b/res/values/duo_features_strings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0af31bd36b32d327aa339966a132c2db1605856
+--- /dev/null
++++ b/res/values/duo_features_strings.xml
+@@ -0,0 +1,35 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="menu_key_duo_features" translatable="false">top_level_duo_features</string>
++    <string name="duo_features_title">Surface Duo features</string>
++    <string name="duo_features_summary">App spanning, folded screen, gestures</string>
++    <string name="duo_fold_back_to_answer_title">Fold back to answer</string>
++    <string name="duo_fold_back_to_answer_summary">Fold your Surface Duo back to answer an incoming call</string>
++    <string name="duo_camera_flashlight_dashboard_title">Camera and flashlight</string>
++    <string name="duo_surface_pen">Surface Pen</string>
++    <string name="duo_charge_pen_title">Charge pen</string>
++    <string name="duo_charge_pen_summary">Charge your Surface Slim Pen with the Surface Duo 2 Pen Cover</string>
++    <string name="duo_glance_title">Glance bar</string>
++    <string name="duo_glance_summary">Show calls, messages and system info along the hinge when your Surface Duo is closed</string>
++    <string name="duo_glance_use">Use Glance bar</string>
++    <string name="duo_glance_calls">Calls</string>
++    <string name="duo_glance_messages">Messages</string>
++    <string name="duo_glance_battery">Battery level</string>
++    <string name="duo_glance_volume">Volume</string>
++    <string name="duo_pen_writing_hand">Writing hand</string>
++    <string-array name="duo_pen_hand_labels">
++        <item>Left hand</item>
++        <item>Right hand</item>
++    </string-array>
++    <string-array name="duo_pen_hand_values" translatable="false">
++        <item>0</item>
++        <item>1</item>
++    </string-array>
++    <string name="duo_pen_shortcuts">Pen shortcuts</string>
++    <string name="duo_pen_single">Single click</string>
++    <string name="duo_pen_double">Double click</string>
++    <string name="duo_pen_hold">Press and hold</string>
++    <string name="duo_pen_off">Do nothing</string>
++    <string name="duo_pen_screenshot">Take screenshot</string>
++    <string name="duo_pen_unavailable">App unavailable</string>
++</resources>
+diff --git a/res/values/duo_fold_strings.xml b/res/values/duo_fold_strings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..25c7f9f083312c844d200199a3b2b7ea15f4abb9
+--- /dev/null
++++ b/res/values/duo_fold_strings.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="duo_fold_title">Screen when folded</string>
++    <string-array name="duo_fold_choices">
++        <item>Right screen</item>
++        <item>Screen facing me</item>
++    </string-array>
++    <string-array name="duo_fold_values" translatable="false">
++        <item>0</item>
++        <item>1</item>
++    </string-array>
++</resources>
+diff --git a/res/values/duo_span_strings.xml b/res/values/duo_span_strings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..4ab67041363db8bec7db163bbb46fa93414293cb
+--- /dev/null
++++ b/res/values/duo_span_strings.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="duo_auto_span_title">Span apps automatically</string>
++    <string name="duo_auto_span_summary">Choose which apps open across both screens</string>
++    <string name="duo_auto_span_master">Use automatic spanning</string>
++    <string name="duo_span_by_default">Span by default</string>
++    <string name="duo_span_by_default_on">Apps launched from Home or the app drawer open across both screens.</string>
++    <string name="duo_span_by_default_off">Apps open on the side you launch them from. Select apps below to open across both screens.</string>
++    <string name="duo_auto_span_apps">Apps</string>
++</resources>
+diff --git a/res/xml/display_settings.xml b/res/xml/display_settings.xml
+index 65fddf3ae9f469f5b4c5d028ff88db227db7e2d0..a3c5d3ebe06ab790feb32f2e598d7a3c7e85dc95 100644
+--- a/res/xml/display_settings.xml
++++ b/res/xml/display_settings.xml
+@@ -157,6 +157,21 @@
+         android:title="@string/category_name_display_controls"
+         android:order="-150">
+ 
++        <ListPreference
++            android:key="duo_fold_preference"
++            android:persistent="false"
++            android:title="@string/duo_fold_title"
++            android:entries="@array/duo_fold_choices"
++            android:entryValues="@array/duo_fold_values"
++            settings:controller="com.android.settings.display.DuoFoldPreferenceController" />
++
++        <Preference
++            android:key="duo_auto_span"
++            android:title="@string/duo_auto_span_title"
++            android:summary="@string/duo_auto_span_summary"
++            android:fragment="com.android.settings.display.DuoAutoSpanSettings"
++            settings:controller="com.android.settings.duo.DuoFeaturePreferenceController" />
++
+         <!--
+             Standard auto-rotation preference that will be shown when device state based
+             auto-rotation settings are NOT available.
+diff --git a/res/xml/duo_camera_flashlight.xml b/res/xml/duo_camera_flashlight.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..d38582ef9d998125b4472865dadacde71103c5cc
+--- /dev/null
++++ b/res/xml/duo_camera_flashlight.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:title="@string/duo_power_title">
++    <SwitchPreferenceCompat
++        android:key="duo_power_enabled"
++        android:title="@string/duo_power_use"
++        android:persistent="false" />
++    <ListPreference
++        android:key="duo_closed_action"
++        android:title="@string/duo_power_when_closed"
++        android:entries="@array/duo_power_actions"
++        android:entryValues="@array/duo_power_values"
++        android:persistent="false"
++        app:useSimpleSummaryProvider="true" />
++</PreferenceScreen>
+diff --git a/res/xml/duo_features_settings.xml b/res/xml/duo_features_settings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f392644e8bb0dc09e2d1469815883da89bcf06d
+--- /dev/null
++++ b/res/xml/duo_features_settings.xml
+@@ -0,0 +1,82 @@
++<?xml version="1.0" encoding="utf-8"?>
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:settings="http://schemas.android.com/apk/res-auto"
++    android:key="duo_features_settings"
++    android:title="@string/duo_features_title">
++
++    <Preference
++        android:key="duo_glance_bar"
++        android:title="@string/duo_glance_title"
++        android:summary="@string/duo_glance_summary"
++        android:fragment="com.android.settings.duo.DuoGlanceSettings" />
++
++    <PreferenceCategory android:title="@string/apps_dashboard_title">
++        <Preference
++            android:key="duo_auto_span"
++            android:title="@string/duo_auto_span_title"
++            android:summary="@string/duo_auto_span_summary"
++            android:fragment="com.android.settings.display.DuoAutoSpanSettings" />
++    </PreferenceCategory>
++
++    <PreferenceCategory android:title="@string/gesture_preference_title">
++        <SwitchPreferenceCompat
++            android:key="lift_to_wake"
++            android:title="@string/lift_to_wake_title"
++            android:persistent="false" />
++
++        <Preference
++            android:key="duo_camera_flashlight"
++            android:title="@string/duo_camera_flashlight_dashboard_title"
++            android:fragment="com.android.settings.gestures.DuoCameraFlashlightSettings" />
++
++        <ListPreference
++            android:key="duo_fold_preference"
++            android:title="@string/duo_fold_title"
++            android:entries="@array/duo_fold_choices"
++            android:entryValues="@array/duo_fold_values"
++            android:persistent="false"
++            settings:controller="com.android.settings.display.DuoFoldPreferenceController" />
++
++        <SwitchPreferenceCompat
++            android:key="duo_fold_back_to_answer"
++            android:title="@string/duo_fold_back_to_answer_title"
++            android:summary="@string/duo_fold_back_to_answer_summary"
++            android:persistent="false"
++            settings:controller="com.android.settings.gestures.DuoFoldAnswerPreferenceController" />
++
++        <com.android.settingslib.PrimarySwitchPreference
++            android:key="gesture_prevent_ringing_summary"
++            android:title="@string/gesture_prevent_ringing_screen_title"
++            android:fragment="com.android.settings.gestures.PreventRingingGestureSettings"
++            settings:controller="com.android.settings.gestures.PreventRingingParentPreferenceController" />
++
++        <Preference
++            android:key="gesture_system_navigation_input_summary"
++            android:title="@string/system_navigation_title"
++            android:fragment="com.android.settings.gestures.SystemNavigationGestureSettings"
++            settings:keywords="@string/keywords_system_navigation"
++            settings:controller="com.android.settings.gestures.SystemNavigationPreferenceController" />
++    </PreferenceCategory>
++    <PreferenceCategory android:title="@string/duo_surface_pen">
++        <ListPreference
++            android:key="eos_pen_dexterity"
++            android:title="@string/duo_pen_writing_hand"
++            android:entries="@array/duo_pen_hand_labels"
++            android:entryValues="@array/duo_pen_hand_values"
++            android:persistent="false"
++            settings:controller="com.android.settings.duo.DuoWritingHandPreferenceController" />
++
++        <SwitchPreferenceCompat
++            android:key="duo_charge_pen"
++            android:title="@string/duo_charge_pen_title"
++            android:summary="@string/duo_charge_pen_summary"
++            android:persistent="false"
++            settings:controller="com.android.settings.duo.DuoChargePenPreferenceController" />
++
++        <Preference
++            android:key="duo_pen_shortcuts"
++            android:title="@string/duo_pen_shortcuts"
++            android:fragment="com.android.settings.duo.DuoPenShortcutsSettings" />
++    </PreferenceCategory>
++</PreferenceScreen>
+diff --git a/res/xml/duo_glance_settings.xml b/res/xml/duo_glance_settings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..53c36136b994b6ce413a97e7682a6cc9e4a4fc19
+--- /dev/null
++++ b/res/xml/duo_glance_settings.xml
+@@ -0,0 +1,41 @@
++<?xml version="1.0" encoding="utf-8"?>
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:settings="http://schemas.android.com/apk/res-auto"
++    android:key="duo_glance_bar_settings"
++    android:title="@string/duo_glance_title">
++
++    <com.android.settingslib.widget.MainSwitchPreference
++        android:key="spine_notification"
++        android:title="@string/duo_glance_use"
++        android:persistent="false"
++        settings:controller="com.android.settings.duo.DuoGlancePreferenceController" />
++
++    <SwitchPreferenceCompat
++        android:key="spine_call_notification"
++        android:title="@string/duo_glance_calls"
++        android:dependency="spine_notification"
++        android:persistent="false"
++        settings:controller="com.android.settings.duo.DuoGlancePreferenceController" />
++
++    <SwitchPreferenceCompat
++        android:key="spine_message_notification"
++        android:title="@string/duo_glance_messages"
++        android:dependency="spine_notification"
++        android:persistent="false"
++        settings:controller="com.android.settings.duo.DuoGlancePreferenceController" />
++
++    <SwitchPreferenceCompat
++        android:key="spine_battery_notification"
++        android:title="@string/duo_glance_battery"
++        android:dependency="spine_notification"
++        android:persistent="false"
++        settings:controller="com.android.settings.duo.DuoGlancePreferenceController" />
++
++    <SwitchPreferenceCompat
++        android:key="spine_volume_notification"
++        android:title="@string/duo_glance_volume"
++        android:dependency="spine_notification"
++        android:persistent="false"
++        settings:controller="com.android.settings.duo.DuoGlancePreferenceController" />
++</PreferenceScreen>
+diff --git a/res/xml/duo_pen_shortcuts.xml b/res/xml/duo_pen_shortcuts.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0f59530e1e7fc9a34b8b1b11de0233ec2c3b526f
+--- /dev/null
++++ b/res/xml/duo_pen_shortcuts.xml
+@@ -0,0 +1,24 @@
++<?xml version="1.0" encoding="utf-8"?>
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    android:key="duo_pen_shortcuts_screen"
++    android:title="@string/duo_pen_shortcuts">
++
++    <ListPreference
++        android:key="duo_pen_single_click"
++        android:title="@string/duo_pen_single"
++        android:enabled="false"
++        android:persistent="false" />
++
++    <ListPreference
++        android:key="duo_pen_double_click"
++        android:title="@string/duo_pen_double"
++        android:enabled="false"
++        android:persistent="false" />
++
++    <ListPreference
++        android:key="duo_pen_press_hold"
++        android:title="@string/duo_pen_hold"
++        android:enabled="false"
++        android:persistent="false" />
++</PreferenceScreen>
+diff --git a/res/xml/top_level_settings.xml b/res/xml/top_level_settings.xml
+index 93f4c9fa963499f92b3a0f984459394b50bfc081..fe81169895deb0fd8f76d9daac0a6a29a8e8c83d 100644
+--- a/res/xml/top_level_settings.xml
++++ b/res/xml/top_level_settings.xml
+@@ -112,6 +112,16 @@
+             settings:highlightableMenuKey="@string/menu_key_display"
+             settings:controller="com.android.settings.display.TopLevelDisplayPreferenceController"/>
+ 
++        <com.android.settings.widget.HomepagePreference
++            android:key="@string/menu_key_duo_features"
++            android:title="@string/duo_features_title"
++            android:summary="@string/duo_features_summary"
++            android:icon="@drawable/ic_duo_screens"
++            android:order="-15"
++            android:fragment="com.android.settings.duo.DuoFeaturesSettings"
++            settings:highlightableMenuKey="@string/menu_key_duo_features"
++            settings:controller="com.android.settings.duo.DuoFeaturePreferenceController"/>
++
+         <com.android.settings.widget.RestrictedHomepagePreference
+             android:icon="@drawable/ic_settings_wallpaper_filled"
+             android:key="top_level_wallpaper"
+diff --git a/res/xml/top_level_settings_expressive.xml b/res/xml/top_level_settings_expressive.xml
+index 818c59b66f29643e2a4f642dd7985d412d193935..a778fad25f50e26cdc01cbbf52aeeca58aabef38 100644
+--- a/res/xml/top_level_settings_expressive.xml
++++ b/res/xml/top_level_settings_expressive.xml
+@@ -104,6 +104,16 @@
+             settings:highlightableMenuKey="@string/menu_key_display"
+             settings:controller="com.android.settings.display.TopLevelDisplayPreferenceController"/>
+ 
++        <com.android.settings.widget.HomepagePreference
++            android:key="@string/menu_key_duo_features"
++            android:title="@string/duo_features_title"
++            android:summary="@string/duo_features_summary"
++            android:icon="@drawable/ic_homepage_duo_screens"
++            android:order="-15"
++            android:fragment="com.android.settings.duo.DuoFeaturesSettings"
++            settings:highlightableMenuKey="@string/menu_key_duo_features"
++            settings:controller="com.android.settings.duo.DuoFeaturePreferenceController"/>
++
+         <com.android.settings.widget.RestrictedHomepagePreference
+             android:icon="@drawable/ic_homepage_wallpaper"
+             android:key="top_level_wallpaper"
+diff --git a/res/xml/top_level_settings_expressive_desktop.xml b/res/xml/top_level_settings_expressive_desktop.xml
+index 16335e2de93ce94d723706576af5f47f7de5635a..d2c2d5ed091af1af631e00206b2a0dbe41a2f105 100644
+--- a/res/xml/top_level_settings_expressive_desktop.xml
++++ b/res/xml/top_level_settings_expressive_desktop.xml
+@@ -103,6 +103,16 @@
+             settings:highlightableMenuKey="@string/menu_key_communal"
+             settings:controller="com.android.settings.communal.CommunalPreferenceController"/>
+ 
++        <com.android.settings.widget.HomepagePreference
++            android:key="@string/menu_key_duo_features"
++            android:title="@string/duo_features_title"
++            android:summary="@string/duo_features_summary"
++            android:icon="@drawable/ic_homepage_duo_screens"
++            android:order="-15"
++            android:fragment="com.android.settings.duo.DuoFeaturesSettings"
++            settings:highlightableMenuKey="@string/menu_key_duo_features"
++            settings:controller="com.android.settings.duo.DuoFeaturePreferenceController"/>
++
+         <com.android.settings.widget.RestrictedHomepagePreference
+             android:icon="@drawable/ic_homepage_wallpaper"
+             android:key="top_level_wallpaper"
+diff --git a/src/com/android/settings/activityembedding/ActivityEmbeddingRulesController.java b/src/com/android/settings/activityembedding/ActivityEmbeddingRulesController.java
+index cfc5da88f1ac417008aaab414137e08dac1b0de2..7479696d558169546b65727011a387cee358bc49 100644
+--- a/src/com/android/settings/activityembedding/ActivityEmbeddingRulesController.java
++++ b/src/com/android/settings/activityembedding/ActivityEmbeddingRulesController.java
+@@ -24,15 +24,20 @@ import android.content.Intent;
+ import android.util.FeatureFlagUtils;
+ import android.util.Log;
+ 
++import androidx.window.WindowSdkExtensions;
+ import androidx.window.embedding.ActivityFilter;
+ import androidx.window.embedding.ActivityRule;
+ import androidx.window.embedding.EmbeddingAspectRatio;
+ import androidx.window.embedding.RuleController;
+ import androidx.window.embedding.SplitAttributes;
++import androidx.window.embedding.SplitAttributesCalculatorParams;
++import androidx.window.embedding.SplitController;
+ import androidx.window.embedding.SplitPairFilter;
+ import androidx.window.embedding.SplitPairRule;
+ import androidx.window.embedding.SplitPlaceholderRule;
+ import androidx.window.embedding.SplitRule;
++import androidx.window.layout.DisplayFeature;
++import androidx.window.layout.FoldingFeature;
+ 
+ import com.android.settings.R;
+ import com.android.settings.Settings;
+@@ -81,6 +86,10 @@ public class ActivityEmbeddingRulesController {
+             return;
+         }
+ 
++        if (WindowSdkExtensions.getInstance().getExtensionVersion() >= 2) {
++            SplitController.getInstance(mContext).setSplitAttributesCalculator(
++                    ActivityEmbeddingRulesController::splitAroundHinge);
++        }
+         mRuleController.clearRules();
+ 
+         // Set a placeholder for home page.
+@@ -89,6 +98,25 @@ public class ActivityEmbeddingRulesController {
+         registerAlwaysExpandRule();
+     }
+ 
++    private static SplitAttributes splitAroundHinge(SplitAttributesCalculatorParams params) {
++        if (!params.areDefaultConstraintsSatisfied()) {
++            return new SplitAttributes.Builder()
++                    .setSplitType(SplitAttributes.SplitType.SPLIT_TYPE_EXPAND)
++                    .build();
++        }
++        for (DisplayFeature feature : params.getParentWindowLayoutInfo().getDisplayFeatures()) {
++            if (feature instanceof FoldingFeature hinge && hinge.isSeparating()) {
++                return new SplitAttributes.Builder()
++                        .setSplitType(SplitAttributes.SplitType.SPLIT_TYPE_HINGE)
++                        .setLayoutDirection(hinge.getOrientation() == FoldingFeature.Orientation.HORIZONTAL
++                                ? SplitAttributes.LayoutDirection.TOP_TO_BOTTOM
++                                : params.getDefaultSplitAttributes().getLayoutDirection())
++                        .build();
++            }
++        }
++        return params.getDefaultSplitAttributes();
++    }
++
+     /** Register a SplitPairRule for 2-pane. */
+     public static void registerTwoPanePairRule(Context context,
+             ComponentName primaryComponent,
+diff --git a/src/com/android/settings/display/DuoAutoSpanSettings.java b/src/com/android/settings/display/DuoAutoSpanSettings.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..c919c6e48e326bc49ca44e7ad616f892ea61d015
+--- /dev/null
++++ b/src/com/android/settings/display/DuoAutoSpanSettings.java
+@@ -0,0 +1,129 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.display;
++
++import android.app.settings.SettingsEnums;
++import android.content.ContentResolver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.ApplicationInfo;
++import android.content.pm.PackageManager;
++import android.content.pm.ResolveInfo;
++import android.os.Bundle;
++import android.provider.Settings;
++import android.text.TextUtils;
++
++import androidx.preference.PreferenceCategory;
++import androidx.preference.PreferenceScreen;
++import androidx.preference.SwitchPreferenceCompat;
++
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++
++import java.text.Collator;
++import java.util.Arrays;
++import java.util.Map;
++import java.util.TreeMap;
++import java.util.TreeSet;
++
++public class DuoAutoSpanSettings extends SettingsPreferenceFragment {
++    private static final String ENABLED = "duo_auto_span_enabled";
++    private static final String DEFAULT = "duo_span_by_default";
++    private static final String PACKAGES = "duo_auto_span_apps";
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.DISPLAY;
++    }
++
++    @Override
++    public void onCreatePreferences(Bundle state, String rootKey) {
++        setPreferenceScreen(getPreferenceManager().createPreferenceScreen(requireContext()));
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        Context context = requireContext();
++        PreferenceScreen screen = getPreferenceScreen();
++        screen.removeAll();
++        screen.setTitle(R.string.duo_auto_span_title);
++        addSecureSwitch(screen, ENABLED, R.string.duo_auto_span_master, true);
++        SwitchPreferenceCompat spanByDefault = addSecureSwitch(screen, DEFAULT,
++                R.string.duo_span_by_default, false);
++        spanByDefault.setSummaryOn(R.string.duo_span_by_default_on);
++        spanByDefault.setSummaryOff(R.string.duo_span_by_default_off);
++        spanByDefault.setDisableDependentsState(true);
++        spanByDefault.setDependency(ENABLED);
++
++        PreferenceCategory apps = new PreferenceCategory(context);
++        apps.setTitle(R.string.duo_auto_span_apps);
++        screen.addPreference(apps);
++        apps.setDependency(DEFAULT);
++
++        PackageManager pm = context.getPackageManager();
++        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
++        Map<String, String> labels = new TreeMap<>();
++        ResolveInfo home = pm.resolveActivity(new Intent(Intent.ACTION_MAIN)
++                .addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
++        for (ResolveInfo entry : pm.queryIntentActivities(launcher, 0)) {
++            ApplicationInfo app = entry.activityInfo.applicationInfo;
++            if (home != null && app.packageName.equals(home.activityInfo.packageName)) continue;
++            labels.computeIfAbsent(app.packageName, key -> app.loadLabel(pm).toString());
++        }
++        Collator order = Collator.getInstance();
++        TreeSet<String> selected = selectedApps(context);
++        labels.entrySet().stream().sorted(Map.Entry.comparingByValue(order::compare))
++                .forEach(entry -> {
++                    String pkg = entry.getKey();
++                    SwitchPreferenceCompat toggle = new SwitchPreferenceCompat(context);
++                    toggle.setPersistent(false);
++                    toggle.setKey(pkg);
++                    toggle.setTitle(entry.getValue());
++                    toggle.setChecked(selected.contains(pkg));
++                    toggle.setOnPreferenceChangeListener((pref, value) -> {
++                        TreeSet<String> current = selectedApps(context);
++                        if ((boolean) value) current.add(pkg);
++                        else current.remove(pkg);
++                        return Settings.Secure.putString(context.getContentResolver(), PACKAGES,
++                                TextUtils.join(":", current));
++                    });
++                    apps.addPreference(toggle);
++                });
++    }
++
++    private static SwitchPreferenceCompat addSecureSwitch(PreferenceScreen screen, String key,
++            int title, boolean defaultValue) {
++        Context context = screen.getContext();
++        ContentResolver resolver = context.getContentResolver();
++        SwitchPreferenceCompat toggle = new SwitchPreferenceCompat(context);
++        toggle.setTitle(title);
++        toggle.setKey(key);
++        toggle.setPersistent(false);
++        toggle.setChecked(Settings.Secure.getInt(resolver, key, defaultValue ? 1 : 0) != 0);
++        toggle.setOnPreferenceChangeListener((pref, value) ->
++                Settings.Secure.putInt(resolver, key, (boolean) value ? 1 : 0));
++        screen.addPreference(toggle);
++        return toggle;
++    }
++
++    private static TreeSet<String> selectedApps(Context context) {
++        String value = Settings.Secure.getString(context.getContentResolver(), PACKAGES);
++        return TextUtils.isEmpty(value) ? new TreeSet<>()
++                : new TreeSet<>(Arrays.asList(value.split(":")));
++    }
++}
+diff --git a/src/com/android/settings/display/DuoFoldPreferenceController.java b/src/com/android/settings/display/DuoFoldPreferenceController.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..2a19e1da68b45e78a418ae1ce77a65cdb60980da
+--- /dev/null
++++ b/src/com/android/settings/display/DuoFoldPreferenceController.java
+@@ -0,0 +1,42 @@
++package com.android.settings.display;
++
++import android.content.Context;
++import android.os.SystemProperties;
++import android.provider.Settings;
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++import com.android.settings.core.BasePreferenceController;
++
++public class DuoFoldPreferenceController extends BasePreferenceController
++        implements Preference.OnPreferenceChangeListener {
++    private static final String SETTING = "fold_to_right";
++
++    public DuoFoldPreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override public int getAvailabilityStatus() {
++        return "duo2".equals(SystemProperties.get("ro.product.vendor.device"))
++                ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override public void updateState(Preference preference) {
++        super.updateState(preference);
++        ListPreference list = (ListPreference) preference;
++        int value = Settings.Secure.getInt(mContext.getContentResolver(), SETTING, 0);
++        list.setValue(value == 1 ? "1" : "0");
++        list.setSummary(list.getEntry());
++        list.setOnPreferenceChangeListener(this);
++    }
++
++    @Override public boolean onPreferenceChange(Preference preference, Object newValue) {
++        if (!"0".equals(newValue) && !"1".equals(newValue)) return false;
++        if (!Settings.Secure.putInt(mContext.getContentResolver(), SETTING, "1".equals(newValue) ? 1 : 0)) {
++            return false;
++        }
++        ListPreference list = (ListPreference) preference;
++        list.setValue((String) newValue);
++        list.setSummary(list.getEntry());
++        return true;
++    }
++}
+diff --git a/src/com/android/settings/duo/DuoChargePenPreferenceController.java b/src/com/android/settings/duo/DuoChargePenPreferenceController.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..3001cada2574390e684aecda0d3b7d487ee1e209
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoChargePenPreferenceController.java
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.content.Context;
++import android.os.SystemProperties;
++import android.util.Log;
++
++import com.android.settings.core.TogglePreferenceController;
++
++public final class DuoChargePenPreferenceController extends TogglePreferenceController {
++    private static final String PROPERTY = "persist.vendor.battery.accessory_charging";
++
++    public DuoChargePenPreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    static void initializeDefault() {
++        if (DuoFeaturePreferenceController.isDuo2() && SystemProperties.get(PROPERTY).isEmpty()) {
++            writeChargingPreference(true);
++        }
++    }
++
++    private static boolean writeChargingPreference(boolean enabled) {
++        try {
++            SystemProperties.set(PROPERTY, enabled ? "1" : "0");
++            return SystemProperties.getBoolean(PROPERTY, false) == enabled;
++        } catch (RuntimeException e) {
++            Log.e("DuoPenCharging", "Could not update the pen charging preference", e);
++            return false;
++        }
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        return DuoFeaturePreferenceController.isDuo2() ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override
++    public boolean isChecked() {
++        return SystemProperties.getBoolean(PROPERTY, false);
++    }
++
++    @Override
++    public boolean setChecked(boolean checked) {
++        return writeChargingPreference(checked);
++    }
++
++    @Override
++    public int getSliceHighlightMenuRes() {
++        return com.android.settings.R.string.menu_key_duo_features;
++    }
++}
+diff --git a/src/com/android/settings/duo/DuoFeaturePreferenceController.java b/src/com/android/settings/duo/DuoFeaturePreferenceController.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..457093a0504c825b4305e8a280d3302c820d601a
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoFeaturePreferenceController.java
+@@ -0,0 +1,37 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.content.Context;
++import android.os.SystemProperties;
++
++import com.android.settings.core.BasePreferenceController;
++
++public class DuoFeaturePreferenceController extends BasePreferenceController {
++    public DuoFeaturePreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    static boolean isDuo2() {
++        return "duo2".equals(SystemProperties.get("ro.product.vendor.device"));
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        return isDuo2() ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++}
+diff --git a/src/com/android/settings/duo/DuoFeaturesSettings.java b/src/com/android/settings/duo/DuoFeaturesSettings.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..dde33c15e6471b25bd5dce6383557ddb90e686fd
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoFeaturesSettings.java
+@@ -0,0 +1,65 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.app.settings.SettingsEnums;
++import android.content.Context;
++
++import com.android.settings.R;
++import com.android.settings.dashboard.DashboardFragment;
++import com.android.settings.display.LiftToWakePreferenceController;
++import com.android.settings.search.BaseSearchIndexProvider;
++import com.android.settingslib.core.AbstractPreferenceController;
++import com.android.settingslib.search.SearchIndexable;
++
++import java.util.List;
++
++@SearchIndexable
++public class DuoFeaturesSettings extends DashboardFragment {
++    @Override
++    protected int getPreferenceScreenResId() {
++        return R.xml.duo_features_settings;
++    }
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.SETTINGS_GESTURES;
++    }
++
++    @Override
++    protected String getLogTag() {
++        return "DuoFeaturesSettings";
++    }
++
++    @Override
++    protected List<AbstractPreferenceController> createPreferenceControllers(Context context) {
++        return List.of(new LiftToWakePreferenceController(context));
++    }
++
++    public static final BaseSearchIndexProvider SEARCH_INDEX_DATA_PROVIDER =
++            new BaseSearchIndexProvider(R.xml.duo_features_settings) {
++                @Override
++                protected boolean isPageSearchEnabled(Context context) {
++                    return DuoFeaturePreferenceController.isDuo2();
++                }
++
++                @Override
++                public List<AbstractPreferenceController> createPreferenceControllers(Context context) {
++                    return List.of(new LiftToWakePreferenceController(context));
++                }
++            };
++}
+diff --git a/src/com/android/settings/duo/DuoGlancePreferenceController.java b/src/com/android/settings/duo/DuoGlancePreferenceController.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..76992c59e7d1dea4aa324e38cdb7ca233d07fbb6
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoGlancePreferenceController.java
+@@ -0,0 +1,50 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.content.Context;
++import android.provider.Settings;
++
++import com.android.settings.R;
++import com.android.settings.core.TogglePreferenceController;
++
++public final class DuoGlancePreferenceController extends TogglePreferenceController {
++    public DuoGlancePreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        return DuoFeaturePreferenceController.isDuo2() ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override
++    public boolean isChecked() {
++        return Settings.System.getInt(mContext.getContentResolver(), getPreferenceKey(), 1) != 0;
++    }
++
++    @Override
++    public boolean setChecked(boolean checked) {
++        return Settings.System.putInt(mContext.getContentResolver(), getPreferenceKey(),
++                checked ? 1 : 0);
++    }
++
++    @Override
++    public int getSliceHighlightMenuRes() {
++        return R.string.menu_key_duo_features;
++    }
++}
+diff --git a/src/com/android/settings/duo/DuoGlanceSettings.java b/src/com/android/settings/duo/DuoGlanceSettings.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e433e52a328d88975a47bd994c12150f2baad5e
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoGlanceSettings.java
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.app.settings.SettingsEnums;
++import android.content.Context;
++
++import com.android.settings.R;
++import com.android.settings.dashboard.DashboardFragment;
++import com.android.settings.search.BaseSearchIndexProvider;
++import com.android.settingslib.search.SearchIndexable;
++
++@SearchIndexable
++public class DuoGlanceSettings extends DashboardFragment {
++    @Override
++    protected int getPreferenceScreenResId() {
++        return R.xml.duo_glance_settings;
++    }
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.SETTINGS_GESTURES;
++    }
++
++    @Override
++    protected String getLogTag() {
++        return "DuoGlanceSettings";
++    }
++
++    public static final BaseSearchIndexProvider SEARCH_INDEX_DATA_PROVIDER =
++            new BaseSearchIndexProvider(R.xml.duo_glance_settings) {
++                @Override
++                protected boolean isPageSearchEnabled(Context context) {
++                    return DuoFeaturePreferenceController.isDuo2();
++                }
++            };
++}
+diff --git a/src/com/android/settings/duo/DuoPenChargingInitializer.java b/src/com/android/settings/duo/DuoPenChargingInitializer.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..2fecbec4f274ed1f6d62c8f2ecdc9bb861724794
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoPenChargingInitializer.java
+@@ -0,0 +1,31 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.os.UserHandle;
++
++public final class DuoPenChargingInitializer extends BroadcastReceiver {
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        if (context.getUserId() == UserHandle.USER_SYSTEM) {
++            DuoChargePenPreferenceController.initializeDefault();
++        }
++    }
++}
+diff --git a/src/com/android/settings/duo/DuoPenShortcutsSettings.java b/src/com/android/settings/duo/DuoPenShortcutsSettings.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c1cc1be59b665e3dd011d9d4488948f4d4cc9fc
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoPenShortcutsSettings.java
+@@ -0,0 +1,134 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.app.settings.SettingsEnums;
++import android.content.Context;
++import android.content.pm.LauncherActivityInfo;
++import android.content.pm.LauncherApps;
++import android.os.UserHandle;
++import android.os.UserManager;
++import android.provider.Settings;
++
++import androidx.preference.ListPreference;
++
++import com.android.internal.policy.DuoPenShortcut;
++import com.android.settings.R;
++import com.android.settings.dashboard.DashboardFragment;
++import com.android.settings.search.BaseSearchIndexProvider;
++import com.android.settingslib.search.SearchIndexable;
++import com.android.settingslib.utils.ThreadUtils;
++
++import java.text.Collator;
++import java.util.ArrayList;
++import java.util.List;
++
++@SearchIndexable
++public class DuoPenShortcutsSettings extends DashboardFragment {
++    private static final String[] KEYS = {
++            DuoPenShortcut.SINGLE, DuoPenShortcut.DOUBLE, DuoPenShortcut.HOLD
++    };
++    private int generation;
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        int request = ++generation;
++        Context context = requireContext();
++        ThreadUtils.postOnBackgroundThread(() -> {
++            List<Item> items = listActions(context);
++            ThreadUtils.postOnMainThread(() -> {
++                if (request != generation || !isResumed()) return;
++                for (String key : KEYS) updateChoices(context, key, items);
++            });
++        });
++    }
++
++    @Override
++    public void onPause() {
++        ++generation;
++        super.onPause();
++    }
++
++    private static List<Item> listActions(Context context) {
++        LauncherApps launcher = context.getSystemService(LauncherApps.class);
++        UserManager users = context.getSystemService(UserManager.class);
++        List<Item> items = new ArrayList<>();
++        for (UserHandle profile : launcher.getProfiles()) {
++            if (!users.isUserUnlocked(profile) || users.isQuietModeEnabled(profile)) continue;
++            long serial = users.getSerialNumberForUser(profile);
++            if (serial < 0) continue;
++            for (LauncherActivityInfo app : launcher.getActivityList(null, profile)) {
++                if (!DuoPenShortcut.isLaunchable(app)) continue;
++                String label = context.getPackageManager().getUserBadgedLabel(app.getLabel(), profile).toString();
++                items.add(new Item(label, DuoPenShortcut.appChoice(serial, app.getComponentName())));
++            }
++        }
++        Collator collator = Collator.getInstance();
++        items.sort((a, b) -> collator.compare(a.label, b.label));
++        items.add(0, new Item(context.getString(R.string.duo_pen_screenshot), DuoPenShortcut.SCREENSHOT));
++        items.add(0, new Item(context.getString(R.string.duo_pen_off), DuoPenShortcut.OFF));
++        return items;
++    }
++
++    private void updateChoices(Context context, String key, List<Item> items) {
++        ListPreference pref = findPreference(key);
++        String value = DuoPenShortcut.getChoice(context, key, context.getUserId());
++        ArrayList<CharSequence> labels = new ArrayList<>();
++        ArrayList<CharSequence> values = new ArrayList<>();
++        for (Item item : items) {
++            labels.add(item.label);
++            values.add(item.value);
++        }
++        if (!values.contains(value)) {
++            labels.add(context.getText(R.string.duo_pen_unavailable));
++            values.add(value);
++        }
++        pref.setEntries(labels.toArray(new CharSequence[0]));
++        pref.setEntryValues(values.toArray(new CharSequence[0]));
++        pref.setValue(value);
++        pref.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
++        pref.setOnPreferenceChangeListener((preference, next) ->
++                Settings.Secure.putString(context.getContentResolver(), key, (String) next));
++        pref.setEnabled(true);
++    }
++
++    private record Item(String label, String value) {}
++
++    @Override
++    protected int getPreferenceScreenResId() {
++        return R.xml.duo_pen_shortcuts;
++    }
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.SETTINGS_GESTURES;
++    }
++
++    @Override
++    protected String getLogTag() {
++        return "DuoPenShortcutsSettings";
++    }
++
++    public static final BaseSearchIndexProvider SEARCH_INDEX_DATA_PROVIDER =
++            new BaseSearchIndexProvider(R.xml.duo_pen_shortcuts) {
++                @Override
++                protected boolean isPageSearchEnabled(Context context) {
++                    return DuoFeaturePreferenceController.isDuo2();
++                }
++            };
++}
+diff --git a/src/com/android/settings/duo/DuoWritingHandPreferenceController.java b/src/com/android/settings/duo/DuoWritingHandPreferenceController.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b97137d12b984b38dda62012ae4966d62388f87
+--- /dev/null
++++ b/src/com/android/settings/duo/DuoWritingHandPreferenceController.java
+@@ -0,0 +1,49 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.duo;
++
++import android.content.Context;
++import android.provider.Settings;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++
++public final class DuoWritingHandPreferenceController extends DuoFeaturePreferenceController
++        implements Preference.OnPreferenceChangeListener {
++    public DuoWritingHandPreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override
++    public void updateState(Preference preference) {
++        super.updateState(preference);
++        ListPreference list = (ListPreference) preference;
++        int hand = Settings.Secure.getInt(mContext.getContentResolver(), getPreferenceKey(), 1);
++        list.setValue(hand == 0 ? "0" : "1");
++        list.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
++        list.setOnPreferenceChangeListener(this);
++    }
++
++    @Override
++    public boolean onPreferenceChange(Preference preference, Object value) {
++        if (!"0".equals(value) && !"1".equals(value)) {
++            return false;
++        }
++        return Settings.Secure.putInt(mContext.getContentResolver(), getPreferenceKey(),
++                "0".equals(value) ? 0 : 1);
++    }
++}
+diff --git a/src/com/android/settings/gestures/DuoCameraFlashlightSettings.java b/src/com/android/settings/gestures/DuoCameraFlashlightSettings.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..024c813257fd54319b4a838c9aa9dca6dfd3cab5
+--- /dev/null
++++ b/src/com/android/settings/gestures/DuoCameraFlashlightSettings.java
+@@ -0,0 +1,92 @@
++package com.android.settings.gestures;
++
++import android.app.settings.SettingsEnums;
++import android.content.ContentResolver;
++import android.content.Context;
++import android.database.ContentObserver;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.provider.Settings;
++
++import androidx.preference.ListPreference;
++import androidx.preference.SwitchPreferenceCompat;
++
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++
++public final class DuoCameraFlashlightSettings extends SettingsPreferenceFragment {
++    private static final String CLOSED_ACTION = "double_tap_power_gesture";
++    private SwitchPreferenceCompat master;
++    private ListPreference closed;
++    private boolean multiTarget;
++    private final ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
++        @Override public void onChange(boolean selfChange) { refresh(); }
++    };
++
++    @Override public int getMetricsCategory() { return SettingsEnums.SETTINGS_GESTURE_DOUBLE_TAP_POWER; }
++
++    @Override public void onCreate(Bundle state) {
++        super.onCreate(state);
++        addPreferencesFromResource(R.xml.duo_camera_flashlight);
++        master = findPreference("duo_power_enabled");
++        closed = findPreference("duo_closed_action");
++        Context context = requireContext();
++        multiTarget = android.service.quickaccesswallet.Flags.launchWalletOptionOnPowerDoubleTap()
++                && DoubleTapPowerSettingsUtils.isMultiTargetDoubleTapPowerButtonGestureAvailable(context);
++        master.setOnPreferenceChangeListener((pref, value) -> setGesture((Boolean) value));
++        closed.setOnPreferenceChangeListener((pref, value) ->
++                Settings.Secure.putInt(context.getContentResolver(), CLOSED_ACTION,
++                        Integer.parseInt((String) value)));
++    }
++
++    @Override public void onResume() {
++        super.onResume();
++        ContentResolver resolver = requireContext().getContentResolver();
++        resolver.registerContentObserver(Settings.Secure.getUriFor(CLOSED_ACTION), false, observer);
++        resolver.registerContentObserver(Settings.Secure.getUriFor(
++                Settings.Secure.CAMERA_DOUBLE_TAP_POWER_GESTURE_DISABLED), false, observer);
++        DoubleTapPowerSettingsUtils.registerObserver(requireContext(), observer);
++        refresh();
++    }
++
++    @Override public void onPause() {
++        requireContext().getContentResolver().unregisterContentObserver(observer);
++        super.onPause();
++    }
++
++    private boolean setGesture(boolean enabled) {
++        Context context = requireContext();
++        ContentResolver resolver = context.getContentResolver();
++        // Microsoft stored 0 when the whole gesture was off and restored flashlight on enable.
++        if (enabled && Settings.Secure.getInt(resolver, CLOSED_ACTION, 2) == 0
++                && !Settings.Secure.putInt(resolver, CLOSED_ACTION, 2)) return false;
++        if (multiTarget) {
++            if (enabled && !DoubleTapPowerSettingsUtils
++                    .isDoubleTapPowerButtonGestureForCameraLaunchEnabled(context)
++                    && !DoubleTapPowerSettingsUtils.setDoubleTapPowerButtonForCameraLaunch(context)) {
++                return false;
++            }
++            return DoubleTapPowerSettingsUtils.setDoubleTapPowerButtonGestureEnabled(context, enabled);
++        }
++        return Settings.Secure.putInt(context.getContentResolver(),
++                Settings.Secure.CAMERA_DOUBLE_TAP_POWER_GESTURE_DISABLED, enabled ? 0 : 1);
++    }
++
++    private void refresh() {
++        Context context = requireContext();
++        ContentResolver resolver = context.getContentResolver();
++        boolean wallet = multiTarget && !DoubleTapPowerSettingsUtils
++                .isDoubleTapPowerButtonGestureForCameraLaunchEnabled(context);
++        boolean enabled = multiTarget
++                ? DoubleTapPowerSettingsUtils.isDoubleTapPowerButtonGestureEnabled(context) && !wallet
++                : Settings.Secure.getInt(resolver,
++                        Settings.Secure.CAMERA_DOUBLE_TAP_POWER_GESTURE_DISABLED, 0) == 0;
++        master.setChecked(enabled);
++        master.setSummary(wallet ? R.string.duo_power_wallet_description
++                : R.string.duo_power_open_description);
++        closed.setEnabled(enabled);
++        int action = Settings.Secure.getInt(resolver, CLOSED_ACTION, 2);
++        closed.setValue(action == 2 || (!enabled && action == 0) ? "2" : "1");
++    }
++}
+diff --git a/src/com/android/settings/gestures/DuoFoldAnswerPreferenceController.java b/src/com/android/settings/gestures/DuoFoldAnswerPreferenceController.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..14aaafc3ba49a7de1653b8ee71eefe7a488791b8
+--- /dev/null
++++ b/src/com/android/settings/gestures/DuoFoldAnswerPreferenceController.java
+@@ -0,0 +1,36 @@
++package com.android.settings.gestures;
++
++import android.content.Context;
++import android.content.pm.PackageManager;
++import android.os.Build;
++import android.provider.Settings;
++import com.android.settings.R;
++import com.android.settings.core.TogglePreferenceController;
++
++public final class DuoFoldAnswerPreferenceController extends TogglePreferenceController {
++    private static final String SETTING = "auto_answer_in_flip";
++
++    public DuoFoldAnswerPreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override public int getAvailabilityStatus() {
++        return "surfaceduo2".equals(Build.HARDWARE)
++                && mContext.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELECOM)
++                ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override public boolean isChecked() {
++        String value = Settings.Global.getString(mContext.getContentResolver(), SETTING);
++        return value == null || Boolean.parseBoolean(value);
++    }
++
++    @Override public boolean setChecked(boolean enabled) {
++        return Settings.Global.putString(mContext.getContentResolver(), SETTING,
++                Boolean.toString(enabled));
++    }
++
++    @Override public int getSliceHighlightMenuRes() {
++        return R.string.menu_key_system;
++    }
++}

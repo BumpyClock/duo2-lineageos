@@ -1,0 +1,49 @@
+From 745e8a0098d99572ead41aaa51c8bfaa084a6e4e Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 14:46:23 -0800
+Subject: [PATCH] Enforce the PHH service and device domains on Duo 2
+
+The Duo 2 uses the stock Qualcomm vendor partition. Drop inherited per-domain permissive directives for ueventd, tkcore and phhsu_daemon. Preserve existing explicit rules.
+---
+ sepolicy/huawei.te   | 1 -
+ sepolicy/mediatek.te | 1 -
+ sepolicy/su.te       | 1 -
+ 3 files changed, 3 deletions(-)
+
+diff --git a/sepolicy/huawei.te b/sepolicy/huawei.te
+index 2988ed6..23ed860 100644
+--- a/sepolicy/huawei.te
++++ b/sepolicy/huawei.te
+@@ -1,5 +1,4 @@
+ allow ueventd proc:file r_file_perms;
+-permissive ueventd;
+ 
+ type teecd_data_file, file_type;
+ type dmd_device, file_type;
+diff --git a/sepolicy/mediatek.te b/sepolicy/mediatek.te
+index 0344d0f..53c1507 100644
+--- a/sepolicy/mediatek.te
++++ b/sepolicy/mediatek.te
+@@ -23,7 +23,6 @@ allow { appdomain -isolated_app }  mtk_hal_mms_hwservice:hwservice_manager find;
+ #denied { getattr } for comm="tkuinit" path="/dev/__properties__/u:object_r:default_prop:s0" dev="tmpfs" ino=2029 scontext=u:r:tkcore:s0 tcontext=u:object_r:default_prop:s0 tclass=file permissive=1
+ 
+ type tkcore, domain;
+-permissive tkcore;
+ 
+ allow platform_app sysfs_leds:dir r_dir_perms;
+ allow platform_app sysfs_leds:file r_file_perms;
+diff --git a/sepolicy/su.te b/sepolicy/su.te
+index 93d96a5..958aaa7 100644
+--- a/sepolicy/su.te
++++ b/sepolicy/su.te
+@@ -3,7 +3,6 @@ type phhsu_exec, exec_type, file_type;
+ type phhsu_daemon_tmpfs, file_type;
+ 
+ typeattribute phhsu_daemon coredomain;
+-permissive phhsu_daemon;
+ 
+ tmpfs_domain(phhsu_daemon);
+ domain_auto_trans(init, phhsu_exec, phhsu_daemon);
+-- 
+2.43.0
+

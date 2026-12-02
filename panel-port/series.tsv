@@ -1,0 +1,4 @@
+frameworks/base	7d9b4820ef6ac0d72dfd1616094f53b18726e7fe	patches/framework.patch
+packages/apps/Launcher3	3e0e4f1955992788768547ae2c4115537bc957a6	patches/launcher.patch
+packages/apps/Settings	36bc9693eeafa68dd303f47a1dd8ed3ca5aa1a76	patches/settings.patch
+packages/services/Telecomm	d75099ec2298dff41dd7607c667344990c52e044	patches/telecom.patch

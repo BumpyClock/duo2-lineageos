@@ -1,0 +1,24 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lineageos.duo.posture">
+    <permission android:name="surface.permission.USE_OEM_PRIVATE_SENSORS"
+        android:protectionLevel="signature" />
+    <permission android:name="org.lineageos.duo.permission.APPLY_POSTURE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="surface.permission.USE_OEM_PRIVATE_SENSORS" />
+    <uses-permission android:name="org.lineageos.duo.permission.APPLY_POSTURE" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    <uses-permission android:name="android.permission.DEVICE_POWER" />
+    <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW" />
+    <application android:name=".PostureApp" android:label="Surface Duo posture"
+        android:directBootAware="true" android:persistent="true"
+        android:allowBackup="false" android:hasFragileUserData="false">
+        <service android:name=".ActiveScreenTile" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:icon="@drawable/active_screen" android:label="@string/active_screen">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

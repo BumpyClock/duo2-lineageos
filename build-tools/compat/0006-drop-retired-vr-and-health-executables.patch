@@ -1,0 +1,27 @@
+From 7fa67df6037ba6e18db1d39076d600d5cb4c0141 Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 12:50:03 -0800
+Subject: [PATCH] Drop removed platform binaries from the PHH product
+
+Android 17 no longer builds the vr_hwc and healthd executables. Vendor health is provided by the stock HAL. Preserve the other tools.
+---
+ base.mk | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/base.mk b/base.mk
+index eb08d5d..c603635 100644
+--- a/base.mk
++++ b/base.mk
+@@ -197,9 +197,7 @@ PRODUCT_PACKAGES += \
+     android.hardware.biometrics.fingerprint@2.1-service.oplus.compat \
+ 
+ PRODUCT_PACKAGES += \
+-    vr_hwc \
+     curl \
+-    healthd \
+ 
+ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+     debug.fdsan=warn_once \
+-- 
+2.43.0
+

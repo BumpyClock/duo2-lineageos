@@ -1,0 +1,24 @@
+From 9c7a8bed55813ab672d4a91d27c4b4e89ca7942a Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 12:50:03 -0800
+Subject: [PATCH] Use the overlay and Qualcomm audio features in TrebleApp
+
+TrebleApp contains OverlayPicker.kt and QtiAudio.kt. The snapshot has no independent modules for those historical APK names.
+---
+ overlay.mk | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/overlay.mk b/overlay.mk
+index 59a19da..1c4ef41 100644
+--- a/overlay.mk
++++ b/overlay.mk
+@@ -1,6 +1,4 @@
+ PRODUCT_PACKAGES += \
+-	HardwareOverlayPicker \
+-	QtiAudio \
+ 	TrebleApp \
+ 	treble-overlay-Hisense-HLTE556N \
+ 	treble-overlay-NavBar \
+-- 
+2.43.0
+

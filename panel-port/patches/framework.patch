@@ -1,0 +1,3302 @@
+Project: LineageOS/android_frameworks_base
+Base: 7d9b4820ef6ac0d72dfd1616094f53b18726e7fe
+Includes changes derived from the Duo-DE panel geometry and window policy.
+Upstream: https://github.com/Archfx/duo-de/tree/0c5df2bd2a12f2228a62abc55e733c1d10975047
+
+diff --git a/core/java/Android.bp b/core/java/Android.bp
+index aef8f8cc1cf3ec958aae15707c219c0947f77471..7ddf7c4bd1d973998d3e3140bebbdc84f428f06c 100644
+--- a/core/java/Android.bp
++++ b/core/java/Android.bp
+@@ -1100,3 +1100,9 @@ aidl_interface {
+         },
+     },
+ }
++
++// Pure-Java panel/hinge geometry of the Surface Duo; also compiled on the host for its unit tests.
++filegroup {
++    name: "duo-panel-geometry-src",
++    srcs: ["com/android/internal/policy/DuoPanelGeometry.java"],
++}
+diff --git a/core/java/android/app/ActivityOptions.java b/core/java/android/app/ActivityOptions.java
+index 0d8076eb96aafff3eefb7b34c872e515081bfec0..cbae2558916e4470c043883e2db29be0bb614d41 100644
+--- a/core/java/android/app/ActivityOptions.java
++++ b/core/java/android/app/ActivityOptions.java
+@@ -318,6 +318,7 @@ public class ActivityOptions extends ComponentOptions {
+      */
+     private static final String KEY_LAUNCH_TASK_DISPLAY_AREA_FEATURE_ID =
+             "android.activity.launchTaskDisplayAreaFeatureId";
++    private static final String KEY_DUO_RECALL_BACKGROUND_TASK = "android.activity.duoRecallBackgroundTask";
+ 
+     /**
+      * The root task token the activity should be launched into.
+@@ -550,6 +551,7 @@ public class ActivityOptions extends ComponentOptions {
+     private int mCallerDisplayId = INVALID_DISPLAY;
+     private WindowContainerToken mLaunchTaskDisplayArea;
+     private int mLaunchTaskDisplayAreaFeatureId = FEATURE_UNDEFINED;
++    private boolean mDuoRecallBackgroundTask;
+     private WindowContainerToken mLaunchRootTask;
+     private IBinder mLaunchTaskFragmentToken;
+     @WindowConfiguration.WindowingMode
+@@ -1326,6 +1328,7 @@ public class ActivityOptions extends ComponentOptions {
+         mLaunchDisplayId = opts.getInt(KEY_LAUNCH_DISPLAY_ID, INVALID_DISPLAY);
+         mCallerDisplayId = opts.getInt(KEY_CALLER_DISPLAY_ID, INVALID_DISPLAY);
+         mLaunchTaskDisplayArea = opts.getParcelable(KEY_LAUNCH_TASK_DISPLAY_AREA_TOKEN, android.window.WindowContainerToken.class);
++        mDuoRecallBackgroundTask = opts.getBoolean(KEY_DUO_RECALL_BACKGROUND_TASK, false);
+         mLaunchTaskDisplayAreaFeatureId = opts.getInt(KEY_LAUNCH_TASK_DISPLAY_AREA_FEATURE_ID,
+                 FEATURE_UNDEFINED);
+         mLaunchRootTask = opts.getParcelable(KEY_LAUNCH_ROOT_TASK_TOKEN, android.window.WindowContainerToken.class);
+@@ -1723,6 +1726,19 @@ public class ActivityOptions extends ComponentOptions {
+         return this;
+     }
+ 
++    /**
++     * Requests an atomic visibility check before recalling a Duo history card.
++     * @hide
++     */
++    public void setDuoRecallBackgroundTask(boolean recall) {
++        mDuoRecallBackgroundTask = recall;
++    }
++
++    /** @hide */
++    public boolean isDuoRecallBackgroundTask() {
++        return mDuoRecallBackgroundTask;
++    }
++
+     /** @hide */
+     public int getLaunchTaskDisplayAreaFeatureId() {
+         return mLaunchTaskDisplayAreaFeatureId;
+@@ -2492,6 +2508,9 @@ public class ActivityOptions extends ComponentOptions {
+         if (mLaunchTaskDisplayArea != null) {
+             b.putParcelable(KEY_LAUNCH_TASK_DISPLAY_AREA_TOKEN, mLaunchTaskDisplayArea);
+         }
++        if (mDuoRecallBackgroundTask) {
++            b.putBoolean(KEY_DUO_RECALL_BACKGROUND_TASK, true);
++        }
+         if (mLaunchTaskDisplayAreaFeatureId != FEATURE_UNDEFINED) {
+             b.putInt(KEY_LAUNCH_TASK_DISPLAY_AREA_FEATURE_ID, mLaunchTaskDisplayAreaFeatureId);
+         }
+diff --git a/core/java/com/android/internal/policy/DuoPanelGeometry.java b/core/java/com/android/internal/policy/DuoPanelGeometry.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..8420f48c4157f2cf34b10136de039d033a95e323
+--- /dev/null
++++ b/core/java/com/android/internal/policy/DuoPanelGeometry.java
+@@ -0,0 +1,156 @@
++/*
++ * Copyright (C) 2026 The Duo-DE Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.policy;
++
++/**
++ * Where the two panels and the hinge of a Surface Duo are, in the pixels of the current display.
++ *
++ * One source of truth for code that needs to keep things off the hinge or to place windows on a panel, instead of
++ * literals such as 1344 or 2500. Pure arithmetic on ints, so it also compiles and is tested on the host.
++ *
++ * The device is described in its natural (rotation 0) orientation, which for the Duo is the two panels side by side:
++ * panel 0 on the left, the hinge band, panel 1 on the right. Rectangles are returned as {left, top, right, bottom} in
++ * the coordinates of the display at the given rotation, so panel 0 follows the physical left panel as the device turns
++ * (ROTATION_90 puts it at the bottom, ROTATION_180 on the right, ROTATION_270 at the top).
++ *
++ * @hide
++ */
++public final class DuoPanelGeometry {
++    /** Both panels and the hinge band are visible: the display is 2 * panel + hinge long. */
++    public static final int MODE_SPANNED = 0;
++    /** The hinge gap is disabled: the display is exactly two panels long and the seam has no width. */
++    public static final int MODE_GAPLESS = 1;
++    /** One panel is shown: the display is a single panel. */
++    public static final int MODE_SINGLE = 2;
++    /** The display size matches none of the above (another device, a letterboxed or scaled display). */
++    public static final int MODE_UNKNOWN = 3;
++
++    /** Index of the rect for the first panel in the array returned by {@link #layout}. */
++    public static final int PANEL_0 = 0;
++    /** Index of the rect for the second panel in the array returned by {@link #layout}. */
++    public static final int PANEL_1 = 1;
++    /** Index of the hinge band in the array returned by {@link #layout}. */
++    public static final int HINGE = 2;
++
++    /** Feature ID passed in a task launch option or returned in TaskInfo.displayAreaFeatureId. */
++    public static int panelTasksFeatureId(int panel) {
++        if (panel != PANEL_0 && panel != PANEL_1) {
++            throw new IllegalArgumentException("Unknown Duo panel " + panel);
++        }
++        return android.window.DisplayAreaOrganizer.FEATURE_VENDOR_FIRST + 2 + 2 * panel;
++    }
++
++    /** Full-display task area for an explicitly spanned app. */
++    public static int spannedTasksFeatureId() {
++        return android.window.DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER;
++    }
++
++    /** Scope of a transient Quickstep gesture. Values are panel task area feature IDs. */
++    public static final String EXTRA_PANEL_FEATURE_ID =
++            "com.android.quickstep.extra.DUO_PANEL_FEATURE_ID";
++
++    /** Physical panel width, hinge band width and panel height of a device, in natural orientation. */
++    public static final class Spec {
++        public final int panel;
++        public final int hinge;
++        public final int height;
++
++        public Spec(int panel, int hinge, int height) {
++            this.panel = panel;
++            this.hinge = hinge;
++            this.height = height;
++        }
++    }
++
++    public static final Spec DUO = new Spec(1350, 84, 1800);
++    public static final Spec DUO2 = new Spec(1344, 66, 1892);
++
++    private DuoPanelGeometry() {
++    }
++
++    /** The geometry for a {@code Build.DEVICE} value, or null when it is not a Surface Duo. */
++    public static Spec forDevice(String device) {
++        if ("duo2".equals(device)) return DUO2;
++        if ("duo".equals(device)) return DUO;
++        return null;
++    }
++
++    /** How a display of the given size relates to the device, whatever its rotation. */
++    public static int mode(Spec spec, int displayWidth, int displayHeight) {
++        if (spec == null) return MODE_UNKNOWN;
++        int longSide = Math.max(displayWidth, displayHeight);
++        int shortSide = Math.min(displayWidth, displayHeight);
++        // One panel is panel x height, so its short side is the panel width, not the height.
++        if (shortSide == spec.panel && longSide == spec.height) return MODE_SINGLE;
++        if (shortSide != spec.height) return MODE_UNKNOWN;
++        if (longSide == 2 * spec.panel + spec.hinge) return MODE_SPANNED;
++        if (longSide == 2 * spec.panel) return MODE_GAPLESS;
++        return MODE_UNKNOWN;
++    }
++
++    /**
++     * The rects {panel 0, panel 1, hinge} for a display of the given size and rotation (Surface.ROTATION_*).
++     * Spanned: both panels and the hinge band. Gapless: both panels and a zero-width hinge rect on the seam.
++     * Single: panel 0 is the whole display, panel 1 and the hinge are empty (all zeros). Unknown: null.
++     */
++    public static int[][] layout(Spec spec, int displayWidth, int displayHeight, int rotation) {
++        int mode = mode(spec, displayWidth, displayHeight);
++        if (mode == MODE_UNKNOWN) return null;
++        if (mode == MODE_SINGLE) {
++            return new int[][] {
++                {0, 0, displayWidth, displayHeight}, {0, 0, 0, 0}, {0, 0, 0, 0}};
++        }
++        int hinge = mode == MODE_SPANNED ? spec.hinge : 0;
++        int w = 2 * spec.panel + hinge;   // natural width
++        int h = spec.height;
++        int[][] natural = {
++            {0, 0, spec.panel, h},
++            {spec.panel + hinge, 0, w, h},
++            {spec.panel, 0, spec.panel + hinge, h}};
++        int[][] out = new int[3][];
++        for (int i = 0; i < 3; i++) out[i] = rotate(natural[i], w, h, rotation);
++        return out;
++    }
++
++    /** True when the rectangle {l,t,r,b} overlaps the hinge band (a zero-width hinge overlaps nothing). */
++    public static boolean intersectsHinge(int[][] layout, int left, int top, int right, int bottom) {
++        if (layout == null) return false;
++        int[] hinge = layout[HINGE];
++        return hinge[0] < hinge[2] && hinge[1] < hinge[3]
++                && left < hinge[2] && right > hinge[0] && top < hinge[3] && bottom > hinge[1];
++    }
++
++    /** Index of the panel containing the point, or -1 when it is on the hinge or outside both. */
++    public static int panelAt(int[][] layout, int x, int y) {
++        if (layout == null) return -1;
++        for (int i = PANEL_0; i <= PANEL_1; i++) {
++            int[] r = layout[i];
++            if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) return i;
++        }
++        return -1;
++    }
++
++    /** Maps a rect from the natural (rotation 0, width x height) display to the display at {@code rotation}. */
++    static int[] rotate(int[] r, int w, int h, int rotation) {
++        switch (rotation & 3) {
++            case 1:  return new int[] {r[1], w - r[2], r[3], w - r[0]};
++            case 2:  return new int[] {w - r[2], h - r[3], w - r[0], h - r[1]};
++            case 3:  return new int[] {h - r[3], r[0], h - r[1], r[2]};
++            default: return r.clone();
++        }
++    }
++}
+diff --git a/core/java/com/android/internal/policy/DuoPenShortcut.java b/core/java/com/android/internal/policy/DuoPenShortcut.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf374f2845de1f7a8625f7f8d5a56643a4b73f88
+--- /dev/null
++++ b/core/java/com/android/internal/policy/DuoPenShortcut.java
+@@ -0,0 +1,106 @@
++/*
++ * Copyright (C) 2006 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.policy;
++
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.pm.LauncherActivityInfo;
++import android.content.pm.LauncherApps;
++import android.content.pm.PackageManager;
++import android.os.UserHandle;
++import android.os.UserManager;
++import android.provider.Settings;
++import android.view.KeyEvent;
++
++/** Surface Slim Pen 2 Bluetooth tail shortcut preferences. @hide */
++public final class DuoPenShortcut {
++    public static final String SINGLE = "duo_pen_single_click";
++    public static final String DOUBLE = "duo_pen_double_click";
++    public static final String HOLD = "duo_pen_press_hold";
++    public static final String OFF = "none";
++    public static final String SCREENSHOT = "screenshot";
++    public static final String ONENOTE_PACKAGE = "com.microsoft.office.onenote";
++
++    private DuoPenShortcut() {}
++
++    public static String settingForEvent(int keyCode, int scanCode, int vendorId, int productId,
++            int bus, boolean physicalExternal, boolean meta) {
++        if (!physicalExternal || bus != 0x05 || vendorId != 0x045e || productId != 0x0c0f || !meta) {
++            return null;
++        }
++        return switch (scanCode) {
++            case 190 -> keyCode == KeyEvent.KEYCODE_F20 ? SINGLE : null;
++            case 189 -> keyCode == KeyEvent.KEYCODE_F19 ? DOUBLE : null;
++            case 188 -> keyCode == KeyEvent.KEYCODE_F18 ? HOLD : null;
++            default -> null;
++        };
++    }
++
++    public static String appChoice(long profileSerial, ComponentName component) {
++        return profileSerial + ":" + component.flattenToShortString();
++    }
++
++    public static String getChoice(Context context, String key, int userId) {
++        String stored = Settings.Secure.getStringForUser(context.getContentResolver(), key, userId);
++        if (stored != null) return stored;
++        if (DOUBLE.equals(key)) return SCREENSHOT;
++        if (!SINGLE.equals(key)) return OFF;
++
++        UserHandle user = UserHandle.of(userId);
++        LauncherApps launcher = context.getSystemService(LauncherApps.class);
++        var candidates = launcher.getActivityList(ONENOTE_PACKAGE, user);
++        UserManager users = context.getSystemService(UserManager.class);
++        for (LauncherActivityInfo candidate : candidates) {
++            if (isLaunchable(candidate)) {
++                return appChoice(users.getSerialNumberForUser(user), candidate.getComponentName());
++            }
++        }
++        return OFF;
++    }
++
++    public static boolean isLaunchable(LauncherActivityInfo app) {
++        return !PackageManager.APP_DETAILS_ACTIVITY_CLASS_NAME.equals(app.getComponentName().getClassName());
++    }
++
++    public static LauncherActivityInfo resolveApp(Context context, String choice, int foregroundUser) {
++        int separator = choice.indexOf(':');
++        if (separator <= 0) return null;
++        ComponentName component = ComponentName.unflattenFromString(choice.substring(separator + 1));
++        if (component == null) return null;
++        UserManager users = context.getSystemService(UserManager.class);
++        final long serial;
++        try {
++            serial = Long.parseLong(choice.substring(0, separator));
++        } catch (NumberFormatException e) {
++            return null;
++        }
++        UserHandle profile = users.getUserForSerialNumber(serial);
++        if (profile == null || !users.isUserUnlocked(profile) || users.isQuietModeEnabled(profile)) {
++            return null;
++        }
++        for (int id : users.getEnabledProfileIds(foregroundUser)) {
++            if (id == profile.getIdentifier()) {
++                LauncherApps launcher = context.getSystemService(LauncherApps.class);
++                for (LauncherActivityInfo app : launcher.getActivityList(component.getPackageName(), profile)) {
++                    if (isLaunchable(app) && component.equals(app.getComponentName())) return app;
++                }
++                break;
++            }
++        }
++        return null;
++    }
++}
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index a19202ff1683b2a5a3db8935ef41f9c003be0c36..0a7da5a7a557d470403ef73afcc8b29336202e9a 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -5615,7 +5615,7 @@
+ 
+     <!-- Class name of the device specific implementation of DisplayAreaPolicy.Provider
+          or empty if the default should be used. -->
+-    <string translatable="false" name="config_deviceSpecificDisplayAreaPolicyProvider"></string>
++    <string translatable="false" name="config_deviceSpecificDisplayAreaPolicyProvider">com.android.server.wm.DuoDisplayAreaPolicyProvider</string>
+ 
+     <!-- Class name of the device specific implementation of DeviceStatePolicy.Provider
+         or empty if the default should be used. -->
+diff --git a/core/tests/DuoPanelGeometryTests/Android.bp b/core/tests/DuoPanelGeometryTests/Android.bp
+new file mode 100644
+index 0000000000000000000000000000000000000000..40af1e5ab80463b5ef233b22281d67555c260bc5
+--- /dev/null
++++ b/core/tests/DuoPanelGeometryTests/Android.bp
+@@ -0,0 +1,13 @@
++package {
++    default_applicable_licenses: ["frameworks_base_license"],
++}
++
++java_test_host {
++    name: "DuoPanelGeometryTests",
++    srcs: [
++        "src/**/*.java",
++        ":duo-panel-geometry-src",
++    ],
++    static_libs: ["junit"],
++    test_suites: ["general-tests"],
++}
+diff --git a/core/tests/DuoPanelGeometryTests/src/android/window/DisplayAreaOrganizer.java b/core/tests/DuoPanelGeometryTests/src/android/window/DisplayAreaOrganizer.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..42b73cdbcf3eff6272f0d63bdb5f3f27fb40b8da
+--- /dev/null
++++ b/core/tests/DuoPanelGeometryTests/src/android/window/DisplayAreaOrganizer.java
+@@ -0,0 +1,14 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package android.window;
++
++/** Compile-time window area IDs for the geometry tests running on a plain JDK. */
++public final class DisplayAreaOrganizer {
++    public static final int FEATURE_DEFAULT_TASK_CONTAINER = 1;
++    public static final int FEATURE_VENDOR_FIRST = 10001;
++
++    private DisplayAreaOrganizer() {}
++}
+diff --git a/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java b/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e0312e5ab129b1c41d58aa85497f648a82be37b
+--- /dev/null
++++ b/core/tests/DuoPanelGeometryTests/src/com/android/internal/policy/DuoPanelGeometryTest.java
+@@ -0,0 +1,183 @@
++/*
++ * Copyright (C) 2026 The Duo-DE Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.policy;
++
++import static com.android.internal.policy.DuoPanelGeometry.HINGE;
++import static com.android.internal.policy.DuoPanelGeometry.MODE_GAPLESS;
++import static com.android.internal.policy.DuoPanelGeometry.MODE_SINGLE;
++import static com.android.internal.policy.DuoPanelGeometry.MODE_SPANNED;
++import static com.android.internal.policy.DuoPanelGeometry.MODE_UNKNOWN;
++import static com.android.internal.policy.DuoPanelGeometry.PANEL_0;
++import static com.android.internal.policy.DuoPanelGeometry.PANEL_1;
++
++import static org.junit.Assert.assertArrayEquals;
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.junit.runners.JUnit4;
++
++/** Host tests for {@link DuoPanelGeometry}. */
++@RunWith(JUnit4.class)
++public class DuoPanelGeometryTest {
++    private static final DuoPanelGeometry.Spec D2 = DuoPanelGeometry.DUO2;   // 1344 + 66 hinge, 1892 high
++    private static final DuoPanelGeometry.Spec D1 = DuoPanelGeometry.DUO;    // 1350 + 84 hinge, 1800 high
++
++    @Test
++    public void forDevice() {
++        assertEquals(D2, DuoPanelGeometry.forDevice("duo2"));
++        assertEquals(D1, DuoPanelGeometry.forDevice("duo"));
++        assertNull(DuoPanelGeometry.forDevice("panther"));
++        assertNull(DuoPanelGeometry.forDevice(null));
++    }
++
++    @Test
++    public void modes() {
++        assertEquals(MODE_SPANNED, DuoPanelGeometry.mode(D2, 2754, 1892));
++        assertEquals(MODE_SPANNED, DuoPanelGeometry.mode(D2, 1892, 2754));
++        assertEquals(MODE_GAPLESS, DuoPanelGeometry.mode(D2, 2688, 1892));
++        assertEquals(MODE_GAPLESS, DuoPanelGeometry.mode(D2, 1892, 2688));
++        assertEquals(MODE_SINGLE, DuoPanelGeometry.mode(D2, 1344, 1892));
++        assertEquals(MODE_SINGLE, DuoPanelGeometry.mode(D2, 1892, 1344));
++        assertEquals(MODE_SPANNED, DuoPanelGeometry.mode(D1, 2784, 1800));
++        assertEquals(MODE_GAPLESS, DuoPanelGeometry.mode(D1, 2700, 1800));
++        assertEquals(MODE_SINGLE, DuoPanelGeometry.mode(D1, 1350, 1800));
++    }
++
++    @Test
++    public void unknownSizesAndDevices() {
++        assertEquals(MODE_UNKNOWN, DuoPanelGeometry.mode(null, 2754, 1892));
++        assertEquals(MODE_UNKNOWN, DuoPanelGeometry.mode(D2, 2754, 1800));   // wrong height
++        assertEquals(MODE_UNKNOWN, DuoPanelGeometry.mode(D2, 2600, 1892));   // letterboxed
++        assertEquals(MODE_UNKNOWN, DuoPanelGeometry.mode(D2, 1080, 1920));
++        assertNull(DuoPanelGeometry.layout(D2, 2600, 1892, 0));
++        assertNull(DuoPanelGeometry.layout(null, 2754, 1892, 0));
++    }
++
++    @Test
++    public void spannedRotation0() {
++        int[][] l = DuoPanelGeometry.layout(D2, 2754, 1892, 0);
++        assertArrayEquals(new int[] {0, 0, 1344, 1892}, l[PANEL_0]);
++        assertArrayEquals(new int[] {1410, 0, 2754, 1892}, l[PANEL_1]);
++        assertArrayEquals(new int[] {1344, 0, 1410, 1892}, l[HINGE]);
++    }
++
++    @Test
++    public void spannedAllRotations() {
++        // 1: panel 0 at the bottom, 2: on the right, 3: at the top
++        int[][] r1 = DuoPanelGeometry.layout(D2, 1892, 2754, 1);
++        assertArrayEquals(new int[] {0, 1410, 1892, 2754}, r1[PANEL_0]);
++        assertArrayEquals(new int[] {0, 0, 1892, 1344}, r1[PANEL_1]);
++        assertArrayEquals(new int[] {0, 1344, 1892, 1410}, r1[HINGE]);
++        int[][] r2 = DuoPanelGeometry.layout(D2, 2754, 1892, 2);
++        assertArrayEquals(new int[] {1410, 0, 2754, 1892}, r2[PANEL_0]);
++        assertArrayEquals(new int[] {0, 0, 1344, 1892}, r2[PANEL_1]);
++        assertArrayEquals(new int[] {1344, 0, 1410, 1892}, r2[HINGE]);
++        int[][] r3 = DuoPanelGeometry.layout(D2, 1892, 2754, 3);
++        assertArrayEquals(new int[] {0, 0, 1892, 1344}, r3[PANEL_0]);
++        assertArrayEquals(new int[] {0, 1410, 1892, 2754}, r3[PANEL_1]);
++        assertArrayEquals(new int[] {0, 1344, 1892, 1410}, r3[HINGE]);
++    }
++
++    @Test
++    public void panelsAndHingeTileTheDisplay() {
++        for (DuoPanelGeometry.Spec s : new DuoPanelGeometry.Spec[] {D1, D2}) {
++            for (int rot = 0; rot < 4; rot++) {
++                int w = 2 * s.panel + s.hinge;
++                int h = s.height;
++                boolean portrait = (rot & 1) == 1;
++                int dw = portrait ? h : w;
++                int dh = portrait ? w : h;
++                int[][] l = DuoPanelGeometry.layout(s, dw, dh, rot);
++                assertNotNull(l);
++                long area = 0;
++                for (int[] r : l) area += (long) (r[2] - r[0]) * (r[3] - r[1]);
++                assertEquals("rot " + rot, (long) dw * dh, area);
++                for (int[] r : l) {
++                    assertTrue(r[0] >= 0 && r[1] >= 0 && r[2] <= dw && r[3] <= dh);
++                }
++            }
++        }
++    }
++
++    @Test
++    public void gaplessHasZeroWidthSeam() {
++        int[][] l = DuoPanelGeometry.layout(D2, 2688, 1892, 0);
++        assertArrayEquals(new int[] {0, 0, 1344, 1892}, l[PANEL_0]);
++        assertArrayEquals(new int[] {1344, 0, 2688, 1892}, l[PANEL_1]);
++        assertArrayEquals(new int[] {1344, 0, 1344, 1892}, l[HINGE]);
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 1300, 0, 1400, 100));
++        int[][] r1 = DuoPanelGeometry.layout(D2, 1892, 2688, 1);
++        assertArrayEquals(new int[] {0, 1344, 1892, 2688}, r1[PANEL_0]);
++        assertArrayEquals(new int[] {0, 1344, 1892, 1344}, r1[HINGE]);
++    }
++
++    @Test
++    public void singlePanelIsTheWholeDisplay() {
++        for (int rot = 0; rot < 4; rot++) {
++            boolean portrait = (rot & 1) == 1;
++            int dw = portrait ? 1892 : 1344;
++            int dh = portrait ? 1344 : 1892;
++            int[][] l = DuoPanelGeometry.layout(D2, dw, dh, rot);
++            assertArrayEquals(new int[] {0, 0, dw, dh}, l[PANEL_0]);
++            assertArrayEquals(new int[] {0, 0, 0, 0}, l[PANEL_1]);
++            assertArrayEquals(new int[] {0, 0, 0, 0}, l[HINGE]);
++            assertFalse(DuoPanelGeometry.intersectsHinge(l, 0, 0, dw, dh));
++        }
++    }
++
++    @Test
++    public void intersectsHinge() {
++        int[][] l = DuoPanelGeometry.layout(D2, 2754, 1892, 0);
++        assertTrue(DuoPanelGeometry.intersectsHinge(l, 1300, 10, 1380, 60));    // crosses the left edge
++        assertTrue(DuoPanelGeometry.intersectsHinge(l, 1360, 1800, 1400, 1810));  // inside
++        assertTrue(DuoPanelGeometry.intersectsHinge(l, 1394, 0, 2754, 1892));   // the old right launch rect, 16 px in
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 0, 0, 1344, 1892));     // touching is not overlapping
++        assertFalse(DuoPanelGeometry.intersectsHinge(l, 1410, 0, 2754, 1892));
++        assertTrue(DuoPanelGeometry.intersectsHinge(l, 0, 0, 2754, 1892));      // a spanned window does
++        assertFalse(DuoPanelGeometry.intersectsHinge(null, 0, 0, 10, 10));
++    }
++
++    @Test
++    public void panelAt() {
++        int[][] l = DuoPanelGeometry.layout(D2, 2754, 1892, 0);
++        assertEquals(PANEL_0, DuoPanelGeometry.panelAt(l, 0, 0));
++        assertEquals(PANEL_0, DuoPanelGeometry.panelAt(l, 1343, 1891));
++        assertEquals(-1, DuoPanelGeometry.panelAt(l, 1344, 100));
++        assertEquals(-1, DuoPanelGeometry.panelAt(l, 1409, 100));
++        assertEquals(PANEL_1, DuoPanelGeometry.panelAt(l, 1410, 100));
++        assertEquals(-1, DuoPanelGeometry.panelAt(l, 2754, 100));
++        assertEquals(-1, DuoPanelGeometry.panelAt(null, 0, 0));
++        int[][] r2 = DuoPanelGeometry.layout(D2, 2754, 1892, 2);
++        assertEquals(PANEL_1, DuoPanelGeometry.panelAt(r2, 0, 0));      // panel 0 follows the physical left panel
++        assertEquals(PANEL_0, DuoPanelGeometry.panelAt(r2, 2000, 0));
++    }
++
++    @Test
++    public void rotationIsReversible() {
++        int[] r = {10, 20, 300, 400};
++        int w = 2754, h = 1892;
++        // rotate 1 then undo by rotating the result with 3 on the swapped display
++        int[] a = DuoPanelGeometry.rotate(r, w, h, 1);
++        int[] back = DuoPanelGeometry.rotate(a, h, w, 3);
++        assertArrayEquals(r, back);
++    }
++}
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+index 770297905edabb8160bdece2a42a75564f143bfa..f9af0be0c5f544483ac6f03eb1708c8c0497019c 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+@@ -19,6 +19,7 @@ package com.android.wm.shell.recents;
+ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_RECENTS;
++import static android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+ import static android.view.Display.DEFAULT_DISPLAY;
+ import static android.view.Display.INVALID_DISPLAY;
+@@ -30,6 +31,7 @@ import static android.view.WindowManager.TRANSIT_OPEN;
+ import static android.view.WindowManager.TRANSIT_PIP;
+ import static android.view.WindowManager.TRANSIT_SLEEP;
+ import static android.view.WindowManager.TRANSIT_TO_BACK;
++import static android.window.DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER;
+ import static android.window.TransitionInfo.FLAG_MOVED_TO_TOP;
+ import static android.window.TransitionInfo.FLAG_TRANSLUCENT;
+ 
+@@ -79,10 +81,12 @@ import androidx.annotation.NonNull;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.os.IResultReceiver;
++import com.android.internal.policy.DuoPanelGeometry;
+ import com.android.internal.protolog.ProtoLog;
+ import com.android.wm.shell.ShellTaskOrganizer;
+ import com.android.wm.shell.bubbles.BubbleHelper;
+ import com.android.wm.shell.common.DisplayController;
++import com.android.wm.shell.common.DisplayLayout;
+ import com.android.wm.shell.common.ShellExecutor;
+ import com.android.wm.shell.desktopmode.multidesks.DesksOrganizer;
+ import com.android.wm.shell.protolog.ShellProtoLogGroup;
+@@ -284,13 +288,21 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                 break;
+             }
+         }
++        final RecentsController controller = new RecentsController(listener, displayId);
++        if (displayId == DEFAULT_DISPLAY && fillIn != null && fillIn.getSourceBounds() != null) {
++            final int feature = fillIn.getIntExtra(DuoPanelGeometry.EXTRA_PANEL_FEATURE_ID, -1);
++            if (feature == DuoPanelGeometry.panelTasksFeatureId(0)
++                    || feature == DuoPanelGeometry.panelTasksFeatureId(1)) {
++                controller.mDuoPanelFeatureId = feature;
++            } else {
++                controller.rememberCoveredDuoPanelTasks();
++            }
++        }
+         final IBinder transition = mTransitions.startTransition(TRANSIT_START_RECENTS_TRANSITION,
+                 wct, mixer == null ? this : mixer);
+         if (mixer != null) {
+             setTransitionForMixer.accept(transition);
+         }
+-
+-        final RecentsController controller = new RecentsController(listener, displayId);
+         if (transition != null) {
+             controller.setTransition(transition);
+             mControllers.add(controller);
+@@ -410,6 +422,86 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+ 
+         private final int mInstanceId;
+         private final int mDisplayId;
++        private int mDuoPanelFeatureId = -1;
++        private SurfaceControl mDuoClip;
++        private boolean mDuoPeerAppVisible;
++        private final IntArray mDuoCoveredAtStart = new IntArray();
++
++        private void rememberCoveredDuoPanelTasks() {
++            final DuoPanelGeometry.Spec spec = DuoPanelGeometry.forDevice(android.os.SystemProperties.get(
++                    "ro.product.vendor.device", android.os.Build.DEVICE));
++            if (spec == null) return;
++            final DisplayLayout display = mDisplayController.getDisplayLayout(mDisplayId);
++            if (display == null) return;
++            final int mode = DuoPanelGeometry.mode(spec, display.width(), display.height());
++            if (mode != DuoPanelGeometry.MODE_SPANNED && mode != DuoPanelGeometry.MODE_GAPLESS) return;
++            final ArrayList<ActivityManager.RunningTaskInfo> tasks =
++                    mShellTaskOrganizer.getRunningTasks(mDisplayId);
++            boolean spanVisible = false;
++            for (ActivityManager.RunningTaskInfo task : tasks) {
++                if (task.isVisible && task.getActivityType() == ACTIVITY_TYPE_STANDARD
++                        && task.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
++                        && task.displayAreaFeatureId == FEATURE_DEFAULT_TASK_CONTAINER) {
++                    spanVisible = true;
++                    break;
++                }
++            }
++            if (!spanVisible) return;
++            // Home can briefly expose tasks underneath the spanned app when Recents starts.
++            // The return-to-app transaction must not restore those tasks over a later drop.
++            for (ActivityManager.RunningTaskInfo task : tasks) {
++                if (!task.isVisible && task.getActivityType() == ACTIVITY_TYPE_STANDARD
++                        && (task.displayAreaFeatureId == DuoPanelGeometry.panelTasksFeatureId(0)
++                            || task.displayAreaFeatureId == DuoPanelGeometry.panelTasksFeatureId(1))) {
++                    mDuoCoveredAtStart.add(task.taskId);
++                }
++            }
++        }
++
++        /** The remote animator can transform its leashes freely within the initiating panel. */
++        private void createDuoClip(TransitionInfo info, SurfaceControl.Transaction start,
++                SurfaceControl.Transaction finish, int layer) {
++            if (mDuoPanelFeatureId == -1) return;
++            final DisplayLayout display = mDisplayController.getDisplayLayout(mDisplayId);
++            if (display == null) return;
++            final DuoPanelGeometry.Spec spec = DuoPanelGeometry.forDevice(
++                    android.os.SystemProperties.get("ro.product.vendor.device", android.os.Build.DEVICE));
++            final int[][] panels = DuoPanelGeometry.layout(spec, display.width(), display.height(),
++                    display.rotation());
++            if (panels == null || DuoPanelGeometry.mode(spec, display.width(), display.height())
++                    == DuoPanelGeometry.MODE_SINGLE) return;
++            for (ActivityManager.RunningTaskInfo task : mShellTaskOrganizer.getRunningTasks(mDisplayId)) {
++                if (task.isVisible && isPeerPanelTask(task)) {
++                    mDuoPeerAppVisible = true;
++                    break;
++                }
++            }
++            final int index = mDuoPanelFeatureId == DuoPanelGeometry.panelTasksFeatureId(0) ? 0 : 1;
++            final int[] panel = panels[index];
++            for (int i = 0; i < info.getRootCount(); ++i) {
++                final TransitionInfo.Root root = info.getRoot(i);
++                if (root.getDisplayId() != mDisplayId) continue;
++                final Rect bounds = new Rect(panel[0], panel[1], panel[2], panel[3]);
++                bounds.offset(-root.getOffset().x, -root.getOffset().y);
++                mDuoClip = new SurfaceControl.Builder().setName("Duo panel recents")
++                        .setContainerLayer().setParent(root.getLeash()).build();
++                start.setCrop(mDuoClip, bounds).setLayer(mDuoClip, layer).show(mDuoClip);
++                finish.reparent(mDuoClip, null);
++                return;
++            }
++        }
++
++        private boolean clipDuoTask(@Nullable ActivityManager.RunningTaskInfo task) {
++            return mDuoClip != null && task != null && (task.displayAreaFeatureId == mDuoPanelFeatureId
++                    || (task.topActivityType == ACTIVITY_TYPE_HOME && mDuoPeerAppVisible));
++        }
++
++        private boolean isPeerPanelTask(@Nullable ActivityManager.RunningTaskInfo task) {
++            if (mDuoPanelFeatureId == -1 || task == null || task.displayId != mDisplayId) return false;
++            final int feature = task.displayAreaFeatureId;
++            return feature != mDuoPanelFeatureId && (feature == DuoPanelGeometry.panelTasksFeatureId(0)
++                    || feature == DuoPanelGeometry.panelTasksFeatureId(1));
++        }
+ 
+         private IRecentsAnimationRunner mListener;
+         private IBinder.DeathRecipient mDeathHandler;
+@@ -664,6 +756,10 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                 }
+                 mLeashMap = null;
+             }
++            if (mDuoClip != null) {
++                mDuoClip.release();
++                mDuoClip = null;
++            }
+             mFinishTransaction = null;
+             mAwaitingCancelCompletion = false;
+             mTaskStates.clear();
+@@ -803,7 +899,7 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             boolean hasPausingTasks = false;
+             for (int i = 0; i < info.getChanges().size(); ++i) {
+                 final TransitionInfo.Change change = info.getChanges().get(i);
+-                if (TransitionUtil.isWallpaper(change)) continue;
++                if (TransitionUtil.isWallpaper(change) || isPeerPanelTask(change.getTaskInfo())) continue;
+                 if (TransitionUtil.isClosingType(change.getMode())) {
+                     hasPausingTasks = true;
+                     continue;
+@@ -870,8 +966,10 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             final int middleLayers = info.getChanges().size() * 2;
+             final int aboveLayers = info.getChanges().size() * 3;
+ 
++            createDuoClip(info, t, finishT, aboveLayers + 1);
++
+             // Add a background color to each transition root in this transition.
+-            if (mBackgroundColor != null) {
++            if (mBackgroundColor != null && mDuoPanelFeatureId == -1) {
+                 info.getChanges().stream()
+                         .mapToInt((change) -> TransitionUtil.rootIndexFor(change, info))
+                         .distinct()
+@@ -882,11 +980,17 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             for (int i = 0; i < info.getChanges().size(); ++i) {
+                 final TransitionInfo.Change change = info.getChanges().get(i);
+                 final ActivityManager.RunningTaskInfo taskInfo = change.getTaskInfo();
++                if (isPeerPanelTask(taskInfo)) continue;
+                 if (TransitionUtil.isWallpaper(change)) {
+                     final RemoteAnimationTarget target = TransitionUtil.newTarget(change,
+                             // wallpapers go into the "below" layer space
+                             belowLayers - i, info, t, mLeashMap);
+                     wallpapers.add(target);
++                    if (mDuoClip != null && mDuoPeerAppVisible) {
++                        // An opening wallpaper shares the pane's raised transition root.
++                        // Keep it behind Home on this pane and below the visible peer app.
++                        t.reparent(target.leash, mDuoClip);
++                    }
+                     // Make all the wallpapers opaque since we want them visible from the start
+                     t.setAlpha(target.leash, 1);
+                 } else if (leafTaskFilter.test(change)) {
+@@ -894,6 +998,7 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                     final RemoteAnimationTarget target = TransitionUtil.newTarget(change,
+                             belowLayers - i, info, t, mLeashMap);
+                     apps.add(target);
++                    if (clipDuoTask(taskInfo)) t.reparent(target.leash, mDuoClip);
+                     if (TransitionUtil.isClosingType(change.getMode())) {
+                         mPausingTasks.add(updateTaskState(change, target.leash));
+                         closingSplitTaskId = change.getTaskInfo().taskId;
+@@ -1201,6 +1306,14 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             for (int i = 0; i < info.getChanges().size(); ++i) {
+                 final TransitionInfo.Change change = info.getChanges().get(i);
+                 final ActivityManager.RunningTaskInfo taskInfo = change.getTaskInfo();
++                if (isPeerPanelTask(taskInfo)) {
++                    if (TransitionUtil.isOpeningType(change.getMode())) {
++                        startT.show(change.getLeash()).setAlpha(change.getLeash(), 1f);
++                    } else if (TransitionUtil.isClosingType(change.getMode())) {
++                        startT.hide(change.getLeash());
++                    }
++                    continue;
++                }
+                 if (taskInfo != null && mBubbleHelper.isBubbleTask(taskInfo)) {
+                     ProtoLog.v(ShellProtoLogGroup.WM_SHELL_RECENTS_TRANSITION,
+                             "[%d]   Canceling due to bubble task", mInstanceId);
+@@ -1458,7 +1571,8 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                         // reparent into the original `mInfo` since that's where we are animating.
+                         final TransitionInfo.Root root = TransitionUtil.getRootFor(change, mInfo);
+                         final boolean wasClosing = closingIdx >= 0;
+-                        startT.reparent(target.leash, root.getLeash());
++                        startT.reparent(target.leash, clipDuoTask(change.getTaskInfo())
++                                ? mDuoClip : root.getLeash());
+                         startT.setPosition(target.leash,
+                                 change.getStartAbsBounds().left - root.getOffset().x,
+                                 change.getStartAbsBounds().top - root.getOffset().y);
+@@ -1620,7 +1734,11 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                     ProtoLog.v(ShellProtoLogGroup.WM_SHELL_RECENTS_TRANSITION,
+                             "[%d] RecentsController.setInputConsumerEnabled: set focus to recents",
+                             mInstanceId);
+-                    ActivityTaskManager.getService().focusTopTask(displayId);
++                    if (mDuoPanelFeatureId != -1 && mRecentsTaskId != -1) {
++                        ActivityTaskManager.getService().setFocusedTask(mRecentsTaskId);
++                    } else {
++                        ActivityTaskManager.getService().focusTopTask(displayId);
++                    }
+                 } catch (RemoteException e) {
+                     Slog.e(TAG, "Failed to set focused task", e);
+                 }
+@@ -1755,6 +1873,10 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                 // The remaining pausing tasks should also be moved back to top, but below the
+                 // opening ones.
+                 tasksToShowFrontToBack.addAll(mPausingTasks);
++                if (mDuoCoveredAtStart.size() != 0) {
++                    tasksToShowFrontToBack.removeIf(
++                            task -> mDuoCoveredAtStart.indexOf(task.mTaskInfo.taskId) >= 0);
++                }
+                 for (int i = tasksToShowFrontToBack.size() - 1; i >= 0; --i) {
+                     // reverse order so that index 0 ends up on top
+                     final TaskState taskState = tasksToShowFrontToBack.get(i);
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
+index 89810e0f43a1c64a154019a7cd0a27186fdd5892..ca3b300a204ce83b8e14b81356b0fe8d779ebcb4 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
+@@ -87,8 +87,10 @@ import android.graphics.Point;
+ import android.graphics.Rect;
+ import android.graphics.drawable.Drawable;
+ import android.hardware.HardwareBuffer;
++import android.os.Build;
+ import android.os.Handler;
+ import android.os.IBinder;
++import android.os.SystemProperties;
+ import android.os.UserHandle;
+ import android.util.ArrayMap;
+ import android.view.SurfaceControl;
+@@ -104,6 +106,7 @@ import android.window.WindowContainerTransaction;
+ import com.android.internal.R;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.jank.InteractionJankMonitor;
++import com.android.internal.policy.DuoPanelGeometry;
+ import com.android.internal.policy.ScreenDecorationsUtils;
+ import com.android.internal.policy.TransitionAnimation;
+ import com.android.internal.protolog.ProtoLog;
+@@ -128,6 +131,9 @@ import java.util.function.Consumer;
+ 
+ /** The default handler that handles anything not already handled. */
+ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
++    private static final boolean IS_DUO2 = DuoPanelGeometry.forDevice(SystemProperties.get(
++            "ro.product.vendor.device", Build.DEVICE)) == DuoPanelGeometry.DUO2;
++
+     private static final int SIZE_CHANGE_ANIMATION_DURATION = 400;
+     private static final int MERGE_ANIMATION_DURATION = 400;
+ 
+@@ -628,16 +634,17 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
+                     finishTransaction.setEdgeExtensionEffect(change.getLeash(), /* edge */ 0);
+                 }
+ 
+-                if (isActivity && !isActivityLevel
++                final boolean wrapPaneExit = info.getType() == TRANSIT_CLOSE
++                        && change.getMode() == TRANSIT_CLOSE && isClosingDuoPanelTask(change);
++                if ((isActivity && !isActivityLevel || wrapPaneExit)
+                         && !mRotator.isRotated(change)) {
+-                    // At this point, this is an independent activity change in a non-activity
+-                    // transition. This means that an activity transition got erroneously combined
+-                    // with another ongoing transition. This then means that the animation root may
+-                    // not tightly fit the activities, so we have to put them in a separate crop.
++                    // A merged activity transition or a closing Duo task may share its animation
++                    // root with another window. Crop the moving leash to a stationary parent.
+                     final int layer = TransitionUtil.calculateAnimLayer(change, i,
+                             info.getChanges().size(), info.getType());
+                     final SurfaceControl leash = new SurfaceControl.Builder()
+-                            .setName("Transition ActivityWrap: "
++                            .setName(wrapPaneExit ? "Transition DuoPaneExit: "
++                                    + change.getTaskInfo().taskId : "Transition ActivityWrap: "
+                                     + change.getActivityComponent().toShortString())
+                             .setParent(animRoot.getLeash())
+                             .setContainerLayer().build();
+@@ -789,6 +796,29 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
+         return hasOpeningTask && hasClosingTask;
+     }
+ 
++    private boolean isClosingDuoPanelTask(TransitionInfo.Change change) {
++        final ActivityManager.RunningTaskInfo task = change.getTaskInfo();
++        if (!IS_DUO2 || task == null || change.getEndDisplayId() != android.view.Display.DEFAULT_DISPLAY
++                || change.isCrossDisplay() || change.getStartRotation() != change.getEndRotation()
++                || !change.getStartAbsBounds().equals(change.getEndAbsBounds())) {
++            return false;
++        }
++        final DisplayLayout display = mDisplayController.getDisplayLayout(change.getEndDisplayId());
++        if (display == null) return false;
++        final int[][] layout = DuoPanelGeometry.layout(DuoPanelGeometry.DUO2, display.width(),
++                display.height(), display.rotation());
++        if (layout == null || DuoPanelGeometry.mode(DuoPanelGeometry.DUO2, display.width(),
++                display.height()) == DuoPanelGeometry.MODE_SINGLE) return false;
++        for (int panel = 0; panel < 2; panel++) {
++            if (task.displayAreaFeatureId != DuoPanelGeometry.panelTasksFeatureId(panel)) continue;
++            final int[] p = layout[panel];
++            final Rect bounds = change.getEndAbsBounds();
++            return bounds.left == p[0] && bounds.top == p[1]
++                    && bounds.right == p[2] && bounds.bottom == p[3];
++        }
++        return false;
++    }
++
+     /**
+      * Does `info` only contain translucent visibility changes (CHANGEs are ignored). We select
+      * different animations and z-orders for these
+diff --git a/packages/SystemUI/AndroidManifest.xml b/packages/SystemUI/AndroidManifest.xml
+index a83e306e053c9057aab10ffea49a47e9e24b1a90..6423266d110cc963e925640963ace52f13c112b3 100644
+--- a/packages/SystemUI/AndroidManifest.xml
++++ b/packages/SystemUI/AndroidManifest.xml
+@@ -43,6 +43,7 @@
+     <uses-permission android:name="android.permission.STATUS_BAR_SERVICE" />
+     <uses-permission android:name="android.permission.STATUS_BAR" />
+     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
++    <uses-permission android:name="org.lineageos.duo.permission.APPLY_POSTURE" />
+     <uses-permission android:name="android.permission.REMOTE_AUDIO_PLAYBACK" />
+ 
+     <uses-permission android:name="android.permission.MANAGE_USERS" />
+diff --git a/packages/SystemUI/shared/src/com/android/systemui/shared/system/DuoNavigationEdge.java b/packages/SystemUI/shared/src/com/android/systemui/shared/system/DuoNavigationEdge.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..70901b5d7613935eadc9bfb4ac661b411ddafd8e
+--- /dev/null
++++ b/packages/SystemUI/shared/src/com/android/systemui/shared/system/DuoNavigationEdge.java
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.systemui.shared.system;
++
++import android.view.Surface;
++
++import com.android.internal.policy.DuoPanelGeometry;
++
++/** The two right-edge Home and Overview gesture targets on a stacked Surface Duo 2. */
++public final class DuoNavigationEdge {
++    private static final int HANDLE_HALF_LENGTH_DP = 70;
++    private static final int END_PADDING_DP = 16;
++
++    private DuoNavigationEdge() {}
++
++    public static boolean contains(int width, int height, int rotation, float x, float y,
++            int edgeWidth, float density) {
++        if ((rotation != Surface.ROTATION_90 && rotation != Surface.ROTATION_270)
++                || height <= width || x < width - edgeWidth || x >= width) {
++            return false;
++        }
++        int mode = DuoPanelGeometry.mode(DuoPanelGeometry.DUO2, width, height);
++        if (mode != DuoPanelGeometry.MODE_SPANNED && mode != DuoPanelGeometry.MODE_GAPLESS) {
++            return false;
++        }
++        float halfPanel = DuoPanelGeometry.DUO2.panel / 2f;
++        float halfTarget = (HANDLE_HALF_LENGTH_DP + END_PADDING_DP) * density;
++        return Math.abs(y - halfPanel) <= halfTarget
++                || Math.abs(y - (height - halfPanel)) <= halfTarget;
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/dagger/SystemUICoreStartableModule.kt b/packages/SystemUI/src/com/android/systemui/dagger/SystemUICoreStartableModule.kt
+index 6463529a8901357b23e55c163dc87c62bef272ca..9b3042dbd2137ad4846e5e31621e7696c248e327 100644
+--- a/packages/SystemUI/src/com/android/systemui/dagger/SystemUICoreStartableModule.kt
++++ b/packages/SystemUI/src/com/android/systemui/dagger/SystemUICoreStartableModule.kt
+@@ -75,6 +75,13 @@ import dagger.multibindings.IntoMap
+ @Deprecated("Do not add things to this file.")
+ @Module()
+ abstract class SystemUICoreStartableModule {
++    @Binds
++    @IntoMap
++    @ClassKey(com.android.systemui.statusbar.notification.DuoGlanceNotifications::class)
++    abstract fun bindDuoGlanceNotifications(
++        service: com.android.systemui.statusbar.notification.DuoGlanceNotifications
++    ): CoreStartable
++
+     /** Inject into BiometricNotificationService */
+     @Binds
+     @IntoMap
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java
+index 8a083c19ad3a1254111dc50e3b65085a85d55fcc..6097e29cdee6d0eddc40965d4519723610c3fa4d 100644
+--- a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java
+@@ -55,6 +55,7 @@ import android.icu.text.SimpleDateFormat;
+ import android.os.Handler;
+ import android.os.RemoteException;
+ import android.os.SystemClock;
++import android.os.Build;
+ import android.os.SystemProperties;
+ import android.os.Trace;
+ import android.provider.DeviceConfig;
+@@ -92,6 +93,7 @@ import com.android.systemui.plugins.NavigationEdgeBackPlugin;
+ import com.android.systemui.res.R;
+ import com.android.systemui.settings.UserTracker;
+ import com.android.systemui.shared.system.ActivityManagerWrapper;
++import com.android.systemui.shared.system.DuoNavigationEdge;
+ import com.android.systemui.shared.system.QuickStepContract;
+ import com.android.systemui.shared.system.QuickStepContract.SystemUiStateFlags;
+ import com.android.systemui.shared.system.SysUiStatsLog;
+@@ -247,6 +249,11 @@ public class EdgeBackGestureHandler {
+     private int mEdgeWidthRight;
+     // The bottom gesture area height
+     private float mBottomGestureHeight;
++    private int mDuoNavigationEdgeWidth;
++    private static final boolean DUO_PANEL_NAVIGATION = "lineage_gsi_duo2".equals(Build.PRODUCT)
++            && "duo2".equals(SystemProperties.get("ro.product.vendor.device", Build.DEVICE))
++            && SystemProperties.getBoolean("persist.debug.phh.duo.panels",
++                    SystemProperties.getBoolean("persist.sys.phh.duo.panels", true));
+     // The slop to distinguish between horizontal and vertical motion
+     private float mTouchSlop;
+     // The threshold for back swipe full progress.
+@@ -591,8 +598,9 @@ public class EdgeBackGestureHandler {
+         }
+ 
+         final DisplayMetrics dm = res.getDisplayMetrics();
+-        final float defaultGestureHeight = res.getDimension(
+-                com.android.internal.R.dimen.navigation_bar_gesture_height) / dm.density;
++        final int gestureHeightRes = com.android.internal.R.dimen.navigation_bar_gesture_height;
++        mDuoNavigationEdgeWidth = res.getDimensionPixelSize(gestureHeightRes);
++        final float defaultGestureHeight = res.getDimension(gestureHeightRes) / dm.density;
+         final float gestureHeight = DeviceConfig.getFloat(DeviceConfig.NAMESPACE_SYSTEMUI,
+                 SystemUiDeviceConfigFlags.BACK_GESTURE_BOTTOM_HEIGHT,
+                 defaultGestureHeight);
+@@ -1023,6 +1031,17 @@ public class EdgeBackGestureHandler {
+     }
+ 
+     private boolean isWithinInsets(int x, int y) {
++        if (DUO_PANEL_NAVIGATION && mMainDisplayId == Display.DEFAULT_DISPLAY
++                && (mSysUiFlags & (QuickStepContract.SYSUI_STATE_NAV_BAR_HIDDEN
++                        | QuickStepContract.SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED
++                        | QuickStepContract.SYSUI_STATE_BOUNCER_SHOWING
++                        | QuickStepContract.SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING
++                        | QuickStepContract.SYSUI_STATE_DEVICE_DREAMING)) == 0
++                && DuoNavigationEdge.contains(mDisplaySize.x, mDisplaySize.y,
++                        mContext.getDisplay().getRotation(), x, y, mDuoNavigationEdgeWidth,
++                        mContext.getResources().getDisplayMetrics().density)) {
++            return false;
++        }
+         // Disallow if we are in the bottom gesture area
+         if (y >= (mDisplaySize.y - mBottomGestureHeight)) {
+             return false;
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/notification/DuoGlanceNotifications.kt b/packages/SystemUI/src/com/android/systemui/statusbar/notification/DuoGlanceNotifications.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..364c98261f1efdd0d201d52c6eb2c9f29c9a0adb
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/notification/DuoGlanceNotifications.kt
+@@ -0,0 +1,174 @@
++package com.android.systemui.statusbar.notification
++
++import android.app.Notification
++import android.app.NotificationManager
++import android.content.Context
++import android.content.Intent
++import android.os.Handler
++import android.os.Looper
++import android.os.PowerManager
++import android.os.SystemClock
++import android.os.SystemProperties
++import android.os.UserHandle
++import android.provider.Telephony
++import android.telecom.TelecomManager
++import android.telephony.TelephonyManager
++import com.android.systemui.CoreStartable
++import com.android.systemui.keyguard.WakefulnessLifecycle
++import com.android.systemui.statusbar.NotificationLockscreenUserManager
++import com.android.systemui.statusbar.notification.collection.NotifPipeline
++import com.android.systemui.statusbar.notification.collection.NotificationEntry
++import com.android.systemui.statusbar.notification.collection.notifcollection.NotifCollectionListener
++import com.android.systemui.statusbar.notification.interruption.KeyguardNotificationVisibilityProvider
++import com.android.systemui.statusbar.policy.CastController
++import com.android.systemui.telephony.TelephonyListenerManager
++import dagger.Lazy
++import javax.inject.Inject
++
++class DuoGlanceNotifications @Inject constructor(
++    private val context: Context,
++    private val pipeline: Lazy<NotifPipeline>,
++    private val users: Lazy<NotificationLockscreenUserManager>,
++    private val visibility: Lazy<KeyguardNotificationVisibilityProvider>,
++    private val wake: Lazy<WakefulnessLifecycle>,
++    private val cast: Lazy<CastController>,
++    private val telephony: Lazy<TelephonyListenerManager>,
++) : CoreStartable, NotifCollectionListener {
++    private var phoneRinging = false
++    private var ringKey: String? = null
++    private var ringUser = UserHandle.USER_NULL
++    private var ringId = 0L
++    private val handler = Handler(Looper.getMainLooper())
++    private val heartbeat = object : Runnable {
++        override fun run() {
++            recheckCall()
++            if (ringKey == null) return
++            send("ring-renew", ringId)
++            handler.postDelayed(this, 15000L)
++        }
++    }
++
++    override fun start() {
++        if (SystemProperties.get("ro.boot.hardware") != "surfaceduo2") return
++        pipeline.get().addCollectionListener(this)
++        visibility.get().addOnStateChangedListener { recheckCall() }
++        telephony.get().addCallStateListener { state ->
++            phoneRinging = state == TelephonyManager.CALL_STATE_RINGING
++            if (phoneRinging) {
++                // The call notification may arrive just before the telephony callback.
++                pipeline.get().getAllNotifs().filter { it.sbn.notification.category == Notification.CATEGORY_CALL }
++                    .forEach { onPosted(it, false) }
++            } else endCall()
++        }
++        cast.get().addCallback {
++            send(if (cast.get().hasConnectedCastDevice()) "cast-on" else "cast-off")
++        }
++        wake.get().addObserver(object : WakefulnessLifecycle.Observer {
++            override fun onStartedWakingUp() {
++                if (wake.get().lastWakeReason == PowerManager.WAKE_REASON_POWER_BUTTON) send("clock")
++            }
++        })
++    }
++
++    private fun eligible(entry: NotificationEntry): Boolean {
++        val manager = users.get()
++        val user = entry.sbn.userId
++        return manager.isCurrentProfile(user) && manager.isProfileAvailable(user) &&
++            manager.shouldShowLockscreenNotifications() && manager.userAllowsNotificationsInPublic(user) &&
++            !visibility.get().shouldHideNotification(entry) &&
++            !entry.shouldSuppressAmbient() && !entry.ranking.isSuspended &&
++            entry.sbn.notification.visibility != Notification.VISIBILITY_SECRET &&
++            manager.getRedactionType(entry) == NotificationLockscreenUserManager.REDACTION_TYPE_NONE
++    }
++
++    override fun onEntryAdded(entry: NotificationEntry) = onPosted(entry, true)
++    override fun onEntryUpdated(entry: NotificationEntry) = onPosted(entry, false)
++    override fun onEntryRemoved(entry: NotificationEntry, reason: Int) = stopRinging(entry.key)
++    override fun onRankingApplied() = recheckCall()
++
++    private fun recheckCall() {
++        val key = ringKey ?: return
++        val entry = pipeline.get().getAllNotifs().firstOrNull { it.key == key && it.sbn.userId == ringUser }
++        if (!phoneRinging || entry == null || !isDialerCall(entry) || !eligible(entry) ||
++            !callsEnabled() || !entry.ranking.matchesInterruptionFilter()) endCall()
++    }
++
++    private fun callsEnabled() = context.getSystemService(NotificationManager::class.java)
++        ?.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
++
++    private fun stopRinging(key: String) {
++        if (key == ringKey) endCall()
++    }
++
++    private fun endCall() {
++        if (ringKey == null) return
++        handler.removeCallbacks(heartbeat)
++        send("ring-ended", ringId)
++        ringKey = null
++        ringUser = UserHandle.USER_NULL
++        ringId = 0
++    }
++
++    private fun isDialerCall(entry: NotificationEntry): Boolean {
++        val sbn = entry.sbn
++        val n = sbn.notification
++        return n.category == Notification.CATEGORY_CALL && n.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
++            n.channelId != "phone_ongoing_call" && context.createContextAsUser(sbn.user, 0)
++                .getSystemService(TelecomManager::class.java)?.defaultDialerPackage == sbn.packageName
++    }
++
++    private fun startCall(entry: NotificationEntry) {
++        if (ringKey == entry.key && ringUser == entry.sbn.userId) return
++        if (ringKey != null) {
++            recheckCall()
++            if (ringKey != null) return
++        }
++        ringKey = entry.key
++        ringUser = entry.sbn.userId
++        ringId = SystemClock.elapsedRealtimeNanos()
++        send("ring", ringId)
++        handler.postDelayed(heartbeat, 15000L)
++    }
++
++    private fun onPosted(entry: NotificationEntry, added: Boolean) {
++        val sbn = entry.sbn
++        val n = sbn.notification
++        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0 || !eligible(entry)) {
++            stopRinging(entry.key)
++            return
++        }
++        val user = context.createContextAsUser(sbn.user, 0)
++        val pkg = sbn.packageName
++        val channel = n.channelId.orEmpty()
++        if (isDialerCall(entry)) {
++            if (phoneRinging && (!callsEnabled() || !entry.ranking.matchesInterruptionFilter())) {
++                stopRinging(entry.key)
++                return
++            }
++            if (phoneRinging) {
++                startCall(entry)
++                return
++            }
++        }
++        stopRinging(entry.key)
++        if (!entry.ranking.matchesInterruptionFilter() || System.currentTimeMillis() - sbn.postTime !in 0..5000L ||
++            (!added && n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) return
++        if (n.category == Notification.CATEGORY_MISSED_CALL &&
++            user.getSystemService(TelecomManager::class.java)?.defaultDialerPackage == pkg) {
++            send("missed")
++        } else if (pkg == Telephony.Sms.getDefaultSmsPackage(user) &&
++            channel !in setOf("bugle_connected_to_web_channel_v1", "bugle_while_using_web_channel_v1") ||
++            pkg in setOf("com.microsoft.teams", "com.microsoft.skype.teams") && n.category == Notification.CATEGORY_MESSAGE) {
++            send("message")
++        }
++    }
++
++    private fun send(category: String, lease: Long = 0) {
++        val i = Intent("org.lineageos.duo.action.GLANCE_CATEGORY")
++            .setPackage("org.lineageos.duo.posture")
++            .putExtra("category", category)
++            .putExtra("user", users.get().currentUserId)
++        if (lease != 0L) i.putExtra("lease", lease)
++        context.sendBroadcastAsUser(i, UserHandle.SYSTEM, "org.lineageos.duo.permission.APPLY_POSTURE")
++    }
++}
+diff --git a/services/core/java/com/android/server/GestureLauncherService.java b/services/core/java/com/android/server/GestureLauncherService.java
+index 3be867f0e1f2dfcb76a5bd1832940d686fa8c297..7a31303279974f8d7cc279d8c318dda8bd5659f8 100644
+--- a/services/core/java/com/android/server/GestureLauncherService.java
++++ b/services/core/java/com/android/server/GestureLauncherService.java
+@@ -646,6 +646,11 @@ public class GestureLauncherService extends SystemService {
+      */
+     public boolean interceptPowerKeyDown(KeyEvent event, boolean interactive,
+             MutableBoolean outLaunched) {
++        return interceptPowerKeyDown(event, interactive, outLaunched, () -> false);
++    }
++
++    public boolean interceptPowerKeyDown(KeyEvent event, boolean interactive,
++            MutableBoolean outLaunched, java.util.function.BooleanSupplier interceptCamera) {
+         if (mEmergencyGestureEnabled && mEmergencyGesturePowerButtonCooldownPeriodMs >= 0
+                 && event.getEventTime() - mLastEmergencyGestureTriggered
+                 < mEmergencyGesturePowerButtonCooldownPeriodMs) {
+@@ -742,7 +747,11 @@ public class GestureLauncherService extends SystemService {
+                     + Long.valueOf(mPowerButtonSlowConsecutiveTaps)
+                     + " consecutive slow power button taps detected");
+         }
+-        if (launchCamera) {
++        if (launchCamera && isUserSetupComplete() && interceptCamera.getAsBoolean()) {
++            // Flashlight consumes this press without entering the camera wake/unlock path.
++            launchCamera = false;
++            intercept = true;
++        } else if (launchCamera) {
+             Slog.i(TAG, "Power button double tap gesture detected, launching camera. Interval="
+                     + powerTapInterval + "ms");
+             launchCamera = handleCameraGesture(false /* useWakelock */,
+diff --git a/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java b/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java
+index a755ee1cd0fe69d707520e6ade602898550ec06f..c7c5201d36274c7e674445a5026237b3ae0539da 100644
+--- a/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java
++++ b/services/core/java/com/android/server/policy/DeviceStateProviderImpl.java
+@@ -828,6 +828,14 @@ public final class DeviceStateProviderImpl implements DeviceStateProvider,
+             return configFileFromVendorDir;
+         }
+ 
++        // A Duo 2 GSI uses the original vendor image, which predates device-state configuration.
++        if ("surfaceduo2".equals(android.os.SystemProperties.get("ro.boot.hardware"))) {
++            final File duoConfig = Environment.buildPath(Environment.getRootDirectory(),
++                    VENDOR_CONFIG_FILE_PATH, "duo2-device-state.xml");
++            if (duoConfig.isFile()) {
++                return duoConfig;
++            }
++        }
+         return null;
+     }
+ 
+diff --git a/services/core/java/com/android/server/policy/DuoClosedPowerGesture.java b/services/core/java/com/android/server/policy/DuoClosedPowerGesture.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..a872a50c5dcd64486cfad0f73cf3057a84ea1914
+--- /dev/null
++++ b/services/core/java/com/android/server/policy/DuoClosedPowerGesture.java
+@@ -0,0 +1,41 @@
++package com.android.server.policy;
++
++import android.content.Context;
++import android.hardware.devicestate.DeviceState;
++import android.hardware.devicestate.DeviceStateManager;
++import android.os.Build;
++import android.os.Handler;
++import android.os.HandlerExecutor;
++import android.os.UserHandle;
++import android.provider.Settings;
++import java.util.function.BooleanSupplier;
++
++/** Selects the closed Duo's flashlight action after Android recognizes a camera double press. */
++final class DuoClosedPowerGesture implements BooleanSupplier {
++    private final Context context;
++    private final Runnable toggleTorch;
++    private volatile boolean closed;
++
++    static BooleanSupplier create(Context context, Handler handler, Runnable toggleTorch) {
++        if (!"surfaceduo2".equals(Build.HARDWARE)) return () -> false;
++        DeviceStateManager states = context.getSystemService(DeviceStateManager.class);
++        if (states == null) return () -> false;
++        DuoClosedPowerGesture gesture = new DuoClosedPowerGesture(context, toggleTorch);
++        states.registerCallback(new HandlerExecutor(handler), state -> gesture.closed =
++                state.getConfiguration().getPhysicalProperties().contains(
++                        DeviceState.PROPERTY_FOLDABLE_HARDWARE_CONFIGURATION_FOLD_IN_CLOSED));
++        return gesture;
++    }
++
++    private DuoClosedPowerGesture(Context context, Runnable toggleTorch) {
++        this.context = context;
++        this.toggleTorch = toggleTorch;
++    }
++
++    @Override public boolean getAsBoolean() {
++        if (!closed || Settings.Secure.getIntForUser(context.getContentResolver(),
++                "double_tap_power_gesture", 2, UserHandle.USER_CURRENT) != 2) return false;
++        toggleTorch.run();
++        return true;
++    }
++}
+diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..f171cd500cab1d0d6efebd917080b45b4592a3a1 100644
+--- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
++++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+@@ -138,6 +138,7 @@ import android.app.PendingIntent;
+ import android.app.ProgressDialog;
+ import android.app.SearchManager;
+ import android.app.UiModeManager;
++import android.app.WindowConfiguration;
+ import android.bluetooth.BluetoothProfile;
+ import android.content.ActivityNotFoundException;
+ import android.content.BroadcastReceiver;
+@@ -149,11 +150,14 @@ import android.content.IntentFilter;
+ import android.content.PermissionChecker;
+ import android.content.pm.ActivityInfo;
+ import android.content.pm.ApplicationInfo;
++import android.content.pm.LauncherActivityInfo;
++import android.content.pm.LauncherApps;
+ import android.content.pm.PackageManager;
+ import android.content.pm.ResolveInfo;
+ import android.content.res.Configuration;
+ import android.content.res.Resources;
+ import android.database.ContentObserver;
++import android.graphics.Point;
+ import android.graphics.Rect;
+ import android.hardware.SensorPrivacyManager;
+ import android.hardware.camera2.CameraAccessException;
+@@ -223,6 +227,7 @@ import android.view.KeyCharacterMap;
+ import android.view.KeyEvent;
+ import android.view.KeyboardShortcutGroup;
+ import android.view.MotionEvent;
++import android.view.Surface;
+ import android.view.ViewConfiguration;
+ import android.view.WindowManager;
+ import android.view.WindowManagerGlobal;
+@@ -242,6 +247,8 @@ import com.android.internal.logging.MetricsLogger;
+ import com.android.internal.logging.nano.MetricsProto;
+ import com.android.internal.os.DeviceKeyHandler;
+ import com.android.internal.os.RoSystemProperties;
++import com.android.internal.policy.DuoPanelGeometry;
++import com.android.internal.policy.DuoPenShortcut;
+ import com.android.internal.policy.IKeyguardDismissCallback;
+ import com.android.internal.policy.IKeyguardService;
+ import com.android.internal.policy.IShortcutService;
+@@ -292,6 +299,7 @@ import java.util.Collections;
+ import java.util.HashSet;
+ import java.util.List;
+ import java.util.Set;
++import java.util.function.BooleanSupplier;
+ import java.util.function.Consumer;
+ import java.util.function.Supplier;
+ 
+@@ -813,6 +821,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+     private String mRearFlashCameraId;
+     private boolean mTorchLongPressPowerEnabled;
+     private boolean mTorchEnabled;
++    private volatile BooleanSupplier mClosedCameraGesture = () -> false;
+     private int mTorchTimeout;
+     private PendingIntent mTorchOffPendingIntent;
+ 
+@@ -3942,6 +3951,70 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         return needToConsumeKey;
+     }
+ 
++    private boolean handleDuoPenShortcut(KeyEvent event) {
++        int code = event.getKeyCode();
++        if (code < KeyEvent.KEYCODE_F18 || code > KeyEvent.KEYCODE_F20
++                || !"surfaceduo2".equals(SystemProperties.get("ro.hardware"))) {
++            return false;
++        }
++        InputDevice device = event.getDevice();
++        if (device == null) return false;
++        String key = DuoPenShortcut.settingForEvent(code, event.getScanCode(), device.getVendorId(),
++                device.getProductId(), device.getDeviceBus(), device.isPhysicalDevice()
++                        && device.isExternal(), event.isMetaPressed());
++        if (key == null || event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0
++                || event.isCanceled()) return false;
++        int user = mCurrentUserId;
++        mHandler.post(() -> {
++            if (user != mCurrentUserId || !isUserSetupComplete() || keyguardOn()
++                    || !mPowerManager.isInteractive()) return;
++            try {
++                String choice = DuoPenShortcut.getChoice(mContext, key, user);
++                if (DuoPenShortcut.SCREENSHOT.equals(choice)) {
++                    takeScreenshot(TAKE_SCREENSHOT_FULLSCREEN, SCREENSHOT_KEY_OTHER);
++                } else if (!DuoPenShortcut.OFF.equals(choice)) {
++                    launchDuoPenApp(choice, user);
++                }
++            } catch (RuntimeException e) {
++                Slog.w(TAG, "Could not run the pen shortcut", e);
++            }
++        });
++        return true;
++    }
++
++    private void launchDuoPenApp(String choice, int user) {
++        LauncherActivityInfo app = DuoPenShortcut.resolveApp(mContext, choice, user);
++        if (app == null) return;
++        ActivityOptions options = ActivityOptions.makeBasic();
++        Display display = mContext.getSystemService(DisplayManager.class)
++                .getDisplay(Display.DEFAULT_DISPLAY);
++        Point size = new Point();
++        if (display != null) display.getRealSize(size);
++        int mode = DuoPanelGeometry.mode(DuoPanelGeometry.DUO2, size.x, size.y);
++        if (mode == DuoPanelGeometry.MODE_SPANNED || mode == DuoPanelGeometry.MODE_GAPLESS) {
++            int side = Settings.Secure.getIntForUser(mContext.getContentResolver(),
++                    "eos_pen_dexterity", 1, user) == 0 ? 0 : 1;
++            if (display.getRotation() == Surface.ROTATION_90) side = 0;
++            if (display.getRotation() == Surface.ROTATION_270) side = 1;
++            int preferred = DuoPanelGeometry.panelTasksFeatureId(side);
++            int other = DuoPanelGeometry.panelTasksFeatureId(1 - side);
++            boolean preferredOccupied = false;
++            boolean otherOccupied = false;
++            for (ActivityManager.RunningTaskInfo task : ActivityTaskManager.getInstance().getTasks(
++                    Integer.MAX_VALUE, false, false, Display.DEFAULT_DISPLAY)) {
++                if (task.isVisible && task.getActivityType() == WindowConfiguration.ACTIVITY_TYPE_STANDARD) {
++                    preferredOccupied |= task.displayAreaFeatureId == preferred;
++                    otherOccupied |= task.displayAreaFeatureId == other;
++                }
++            }
++            options.setLaunchDisplayId(Display.DEFAULT_DISPLAY);
++            options.setLaunchTaskDisplayAreaFeatureId(preferredOccupied && !otherOccupied ? other : preferred);
++        }
++        mContext.getSystemService(LauncherApps.class).startMainActivity(app.getComponentName(),
++                app.getUser(), null, options.toBundle());
++    }
++
++
+     // You can only start consuming the key gesture if ACTION_DOWN and repeat count
+     // is 0. If you start intercepting the key halfway, then key will not be consumed
+     // and will be sent to apps for processing too.
+@@ -3958,6 +4031,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+     // Add shortcut trigger logic in {@code KeyGestureController} and add handling logic in
+     // {@link handleKeyGesture()}
+     private boolean interceptSystemKeysAndShortcuts(IBinder focusedToken, KeyEvent event) {
++        if (handleDuoPenShortcut(event)) return true;
+         final int keyCode = event.getKeyCode();
+         final int repeatCount = event.getRepeatCount();
+         final boolean canceled = event.isCanceled();
+@@ -5707,7 +5781,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         mPowerButtonLaunchGestureTriggered = false;
+         final MutableBoolean outLaunched = new MutableBoolean(false);
+         final boolean intercept =
+-                mGestureLauncherService.interceptPowerKeyDown(event, interactive, outLaunched);
++                mGestureLauncherService.interceptPowerKeyDown(event, interactive, outLaunched,
++                        mClosedCameraGesture);
+         if (!outLaunched.value) {
+             // If GestureLauncherService intercepted the power key, but didn't launch camera app,
+             // we should still return the intercept result. This prevents the single key gesture
+@@ -6715,6 +6790,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+     /** {@inheritDoc} */
+     @Override
+     public void systemReady() {
++        mClosedCameraGesture = DuoClosedPowerGesture.create(mContext, mHandler,
++                () -> mHandler.sendEmptyMessage(MSG_TOGGLE_TORCH));
+         // In normal flow, systemReady is called before other system services are ready.
+         // So it is better not to bind keyguard here.
+         mKeyguardDelegate.onSystemReady();
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+index 85e6a3573a251758364c427d6e0386ab76f1e294..30f5063f5c38ff3315d7bb2422a8ee91f8a5cff6 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -7689,7 +7689,7 @@ final class ActivityRecord extends WindowToken {
+         }
+         final AppCompatSandboxingPolicy sandboxPolicy = mAppCompatController.getSandboxingPolicy();
+         sandboxPolicy.resolveTmpOverrides(newParentConfiguration, isFixedRotationTransforming(),
+-                safeRegionPolicy.getLatestSafeRegionBounds(), shouldApplyLegacyInsets,
++                safeRegionPolicy.getLatestSafeRegionBounds(newParentConfiguration), shouldApplyLegacyInsets,
+                 getAppCompatDisplayInsets());
+ 
+         // Can't use resolvedConfig.windowConfiguration.getWindowingMode() because it can be
+diff --git a/services/core/java/com/android/server/wm/ActivityStartController.java b/services/core/java/com/android/server/wm/ActivityStartController.java
+index a5453c2ce8ff12119d784b3b0902e8a3f8455d7f..aa355204a1b96783316085b34322e99e25cb603f 100644
+--- a/services/core/java/com/android/server/wm/ActivityStartController.java
++++ b/services/core/java/com/android/server/wm/ActivityStartController.java
+@@ -23,6 +23,9 @@ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_RECENTS;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_UNDEFINED;
++
++import static android.view.Display.DEFAULT_DISPLAY;
++import static android.view.Display.INVALID_DISPLAY;
+ import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
+ import static android.os.FactoryTest.FACTORY_TEST_LOW_LEVEL;
+ 
+@@ -51,6 +54,7 @@ import android.util.Slog;
+ import android.util.SparseArray;
+ import android.view.RemoteAnimationAdapter;
+ 
++import com.android.internal.policy.DuoPanelGeometry;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.util.ArrayUtils;
+ import com.android.server.am.ActivityManagerService;
+@@ -653,13 +657,37 @@ public class ActivityStartController {
+     }
+ 
+     private boolean startExistingRecents(Intent intent, ActivityOptions options) {
+-        final int activityType = mService.getRecentTasks().getRecentsComponent()
++        int activityType = mService.getRecentTasks().getRecentsComponent()
+                 .equals(intent.getComponent()) ? ACTIVITY_TYPE_RECENTS : ACTIVITY_TYPE_HOME;
++        final DisplayContent display = mService.mRootWindowContainer.getDefaultDisplay();
++        final int launchDisplayId = options.getLaunchDisplayId();
++        final TaskDisplayArea panel = launchDisplayId == INVALID_DISPLAY
++                || launchDisplayId == DEFAULT_DISPLAY
++                ? DuoDisplayAreaPolicyProvider.navigationPanel(display, intent.getSourceBounds())
++                : null;
++        final Task home = panel == null ? null : display.getDefaultTaskDisplayArea().getRootHomeTask();
++        final ActivityRecord homeActivity = home == null ? null : home.topRunningActivity();
++        final boolean panelGesture = panel != null && intent.getSourceBounds() != null
++                && intent.getIntExtra(DuoPanelGeometry.EXTRA_PANEL_FEATURE_ID, -1) == panel.mFeatureId
++                && intent.hasCategory(Intent.CATEGORY_HOME)
++                && (homeActivity == null || homeActivity.mActivityComponent.equals(intent.getComponent()));
++        if (panelGesture) {
++            activityType = ACTIVITY_TYPE_HOME;
++            final Transition collecting = display.mTransitionController.getCollectingTransition();
++            if (collecting != null) collecting.mDuoRecentsPanel = panel;
++        }
++        if (panel != null) {
++            if (activityType == ACTIVITY_TYPE_RECENTS) {
++                return false;
++            }
++            if (intent.getSourceBounds() != null) display.mDuoLastInputPanel = panel;
++        }
+         final Task rootTask = mService.mRootWindowContainer.getDefaultTaskDisplayArea()
+                 .getRootTask(WINDOWING_MODE_UNDEFINED, activityType);
+         if (rootTask == null) return false;
+         final ActivityRecord r = rootTask.topRunningActivity();
+-        if (r == null || (r.isVisibleRequested() && rootTask.isTopRootTaskInDisplayArea())
++        // Home can already be resumed on the other panel while the touched app needs an animation.
++        if (r == null || (!panelGesture && r.isVisibleRequested() && rootTask.isTopRootTaskInDisplayArea())
+                 || !r.attachedToProcess()
+                 || !r.mActivityComponent.equals(intent.getComponent())
+                 || !mService.isCallerRecents(r.getUid())
+@@ -675,6 +703,10 @@ public class ActivityStartController {
+         try {
+             final Transition transition = r.mTransitionController.getCollectingTransition();
+             if (transition != null) {
++                if (panelGesture) {
++                    transition.collect(r);
++                    transition.collect(task);
++                }
+                 transition.setRemoteAnimationApp(r.app.getThread());
+                 transition.setTransientLaunch(r, TaskDisplayArea.getRootTaskAbove(rootTask));
+             }
+diff --git a/services/core/java/com/android/server/wm/ActivityStarter.java b/services/core/java/com/android/server/wm/ActivityStarter.java
+index f372154d1cbef485d62cb6470b002cfb0091e52e..fd2c04b0fef99c5caa4bdc1f7e831610b12e9e5d 100644
+--- a/services/core/java/com/android/server/wm/ActivityStarter.java
++++ b/services/core/java/com/android/server/wm/ActivityStarter.java
+@@ -2037,6 +2037,14 @@ class ActivityStarter {
+             int startFlags, ActivityOptions options, Task inTask,
+             TaskFragment inTaskFragment, BalVerdict balVerdict,
+             NeededUriGrants intentGrants, int realCallingUid) {
++        final TaskDisplayArea peer = inTask == null && inTaskFragment == null && !balVerdict.blocks()
++                ? DuoDisplayAreaPolicyProvider.peerForWebLink(sourceRecord, r, options) : null;
++        if (peer != null) {
++            if (options == null) options = ActivityOptions.makeBasic();
++            options.setLaunchTaskDisplayAreaFeatureId(peer.mFeatureId);
++            // Without NEW_TASK a normal VIEW joins the caller's back stack on the source panel.
++            r.intent.addFlags(FLAG_ACTIVITY_NEW_TASK);
++        }
+         setInitialState(r, options, inTask, inTaskFragment, startFlags, sourceRecord,
+                 voiceSession, voiceInteractor, balVerdict, realCallingUid);
+ 
+@@ -2049,7 +2057,11 @@ class ActivityStarter {
+         // allow reusing bubbled tasks only if the source activity is bubbled.
+         final boolean includeLaunchedFromBubble =
+                 sourceRecord != null && sourceRecord.getLaunchedFromBubble();
+-        final Task reusedTask = resolveReusableTask(includeLaunchedFromBubble);
++        Task reusedTask = resolveReusableTask(includeLaunchedFromBubble);
++        if (peer != null && reusedTask == sourceRecord.getTask()) {
++            // A shared affinity can match the caller. Leave that task and its history in place.
++            reusedTask = null;
++        }
+ 
+         // If requested, freeze the task list
+         if (mOptions != null && mOptions.freezeRecentTasksReordering()
+@@ -2077,6 +2089,9 @@ class ActivityStarter {
+         }
+ 
+         if (targetTask != null) {
++            if (peer != null) {
++                targetTask.setForceHidden(Task.FLAG_FORCE_HIDDEN_FOR_DUO_HOME, false);
++            }
+             if (targetTask.getTreeWeight() > MAX_TASK_WEIGHT_FOR_ADDING_ACTIVITY) {
+                 Slog.e(TAG, "Remove " + targetTask + " because it has contained too many"
+                         + " activities or windows (abort starting " + r
+@@ -2106,7 +2121,16 @@ class ActivityStarter {
+                     && balVerdict.onlyCreatorAllows()) {
+                 mCanMoveToFrontCode = MOVE_TO_FRONT_AVOID_PI_ONLY_CREATOR_ALLOWS;
+             }
+-            mPriorAboveTask = TaskDisplayArea.getRootTaskAbove(targetTask.getRootTask());
++            if (r.isActivityTypeRecents() && mPreferredTaskDisplayArea != null
++                    && mPreferredTaskDisplayArea.getRootDisplayArea()
++                            instanceof DuoDisplayAreaPolicyProvider.PanelGroup
++                    && targetTask.getTaskDisplayArea() != mPreferredTaskDisplayArea) {
++                // A reused switcher is moving to another panel. Cancellation must restore the
++                // app on the destination panel, and only that panel participates in the animation.
++                mPriorAboveTask = mPreferredTaskDisplayArea.getFocusedRootTask();
++            } else {
++                mPriorAboveTask = TaskDisplayArea.getRootTaskAbove(targetTask.getRootTask());
++            }
+         }
+ 
+         if (mOptions != null && mOptions.isMovableTaskRequired()) {
+@@ -2139,8 +2163,8 @@ class ActivityStarter {
+             }
+             recordTransientLaunchIfNeeded(targetTaskTop);
+             // Recycle the target task for this launch.
+-            startResult =
+-                    recycleTask(targetTask, targetTaskTop, reusedTask, intentGrants);
++            startResult = recycleTask(targetTask, targetTaskTop, reusedTask, intentGrants,
++                    peer != null);
+             if (startResult != START_SUCCESS) {
+                 return startResult;
+             }
+@@ -2529,7 +2553,7 @@ class ActivityStarter {
+      */
+     @VisibleForTesting
+     int recycleTask(Task targetTask, ActivityRecord targetTaskTop, Task reusedTask,
+-            NeededUriGrants intentGrants) {
++            NeededUriGrants intentGrants, boolean peerWebLink) {
+         // Should not recycle task which is from a different user, just adding the starting
+         // activity to the task.
+         if (targetTask.mUserId != mStartActivity.mUserId) {
+@@ -2574,7 +2598,8 @@ class ActivityStarter {
+             return START_RETURN_INTENT_TO_CALLER;
+         }
+         complyActivityFlags(targetTask,
+-                reusedTask != null ? reusedTask.getTopNonFinishingActivity() : null, intentGrants);
++                reusedTask != null ? reusedTask.getTopNonFinishingActivity() : null, intentGrants,
++                peerWebLink);
+ 
+         if (mAddingToTask) {
+             mSupervisor.getBackgroundActivityLaunchController().clearTopIfNeeded(targetTask,
+@@ -2674,8 +2699,9 @@ class ActivityStarter {
+      * Applying the launching flags to the task, which might clear few or all the activities in the
+      * task.
+      */
+-    private void complyActivityFlags(Task targetTask, ActivityRecord reusedActivity,
+-            NeededUriGrants intentGrants) {
++    @VisibleForTesting
++    void complyActivityFlags(Task targetTask, ActivityRecord reusedActivity,
++            NeededUriGrants intentGrants, boolean peerWebLink) {
+         ActivityRecord targetTaskTop = targetTask.getTopNonFinishingActivity();
+         final boolean resetTask =
+                 reusedActivity != null && (mLaunchFlags & FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) != 0;
+@@ -2774,11 +2800,10 @@ class ActivityStarter {
+                     targetTaskTop.getTask().setIntent(mStartActivity);
+                 }
+                 deliverNewIntent(targetTaskTop, intentGrants);
+-            } else if (!targetTask.isSameIntentFilter(mStartActivity)) {
+-                // In this case we are launching the root activity of the task, but with a
+-                // different intent. We should start a new instance on top.
+-                mAddingToTask = true;
+-            } else if (reusedActivity == null) {
++            } else if (peerWebLink || !targetTask.isSameIntentFilter(mStartActivity)
++                    || reusedActivity == null) {
++                // A peer link starts a standard activity even when its URI matches the task's
++                // base intent. Filter equality ignores extras and would silently drop the click.
+                 mAddingToTask = true;
+             }
+         } else if (!resetTask) {
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index e3ea3454e3a10c1d97112eaa1ed3344bd53a743d..5ef2ffcfc1de035859a2b313aaec81715478f3df 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -2195,7 +2195,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+                     return;
+                 }
+                 final ActivityRecord r = task.topRunningActivity();
+-                if (r != null && r.moveFocusableActivityToTop("setFocusedRootTask")) {
++                if (r != null && DuoDisplayAreaPolicyProvider.moveToTopByFocus(r, "setFocusedRootTask")) {
+                     mRootWindowContainer.resumeFocusedTasksTopActivities();
+                 }
+             }
+@@ -2262,7 +2262,7 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+             // so that we wait for the new lifecycles to complete.
+             transition.setReady(task, true /* ready */);
+         }
+-        final boolean movedToTop = r.moveFocusableActivityToTop("setFocusedTask");
++        final boolean movedToTop = DuoDisplayAreaPolicyProvider.moveToTopByFocus(r, "setFocusedTask");
+         if (movedToTop) {
+             if (transition != null) {
+                 getTransitionController().requestStartTransition(
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index 3a483eeb61400d63258dfd2baa9a98d385c16b35..1bded8c9f3177cb956a32ab714c474515818eb70 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -22,6 +22,7 @@ import static android.Manifest.permission.INTERNAL_SYSTEM_WINDOW;
+ import static android.Manifest.permission.MANAGE_ACTIVITY_TASKS;
+ import static android.Manifest.permission.START_ANY_ACTIVITY;
+ import static android.app.ActivityManager.LOCK_TASK_MODE_LOCKED;
++import static android.app.ActivityManager.START_CANCELED;
+ import static android.app.ActivityManager.START_DELIVERED_TO_TOP;
+ import static android.app.ActivityManager.START_FLAG_DEBUG;
+ import static android.app.ActivityManager.START_FLAG_NATIVE_DEBUGGING;
+@@ -1666,7 +1667,8 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+             }
+             chain.collect(task);
+             reason = reason + " findTaskToMoveToFront";
+-            boolean reparented = false;
++            boolean reparented = DuoDisplayAreaPolicyProvider.moveToRequestedArea(task, options);
++            if (reparented) currentRootTask = task.getRootTask();
+             if (task.isResizeable() && canUseActivityOptionsLaunchBounds(options)) {
+                 Task targetRootTask =
+                         mRootWindowContainer.getOrCreateRootTask(null, options, task, ON_TOP);
+@@ -2960,6 +2962,26 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+         boolean inChain;
+         synchronized (mService.mGlobalLock) {
+             final boolean isCallerRecents = mRecentTasks.isCallerRecents(callingUid);
++            final Task attachedTask =
++                    mRootWindowContainer.anyTaskForId(taskId, MATCH_ATTACHED_TASK_OR_RECENT_TASKS);
++            // TODO(b/456665032): more cleanly hook into ActivityStartInterceptor.
++            boolean shouldIntercept =
++                    android.companion.virtualdevice.flags.Flags.computerControlAccess()
++                    && attachedTask != null
++                    && ActivityStartInterceptor.shouldInterceptStartActivityFromRecents(
++                            this,
++                            attachedTask.getTaskInfo(),
++                            attachedTask.mCallingPackage,
++                            activityOptions);
++            if (activityOptions != null && activityOptions.isDuoRecallBackgroundTask()
++                    && (!DuoDisplayAreaPolicyProvider.canRecallOnPanel(attachedTask, activityOptions)
++                            || shouldIntercept || attachedTask.getRootActivity() == null
++                            || mService.mAmInternal.shouldConfirmCredentials(attachedTask.mUserId))) {
++                // Guarded recalls must complete under this lock. Redirection or restoring a detached
++                // history entry would otherwise race a launch on the opposite pane.
++                SafeActivityOptions.abort(options);
++                return START_CANCELED;
++            }
+             boolean moveHomeTaskForward = isCallerRecents;
+             int activityType = ACTIVITY_TYPE_UNDEFINED;
+             if (activityOptions != null) {
+@@ -2980,17 +3002,6 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+             }
+ 
+             boolean shouldStartActivity = false;
+-            final Task attachedTask =
+-                    mRootWindowContainer.anyTaskForId(taskId, MATCH_ATTACHED_TASK_OR_RECENT_TASKS);
+-            // TODO(b/456665032): more cleanly hook into ActivityStartInterceptor.
+-            boolean shouldIntercept =
+-                    android.companion.virtualdevice.flags.Flags.computerControlAccess()
+-                    && attachedTask != null
+-                    && ActivityStartInterceptor.shouldInterceptStartActivityFromRecents(
+-                            this,
+-                            attachedTask.getTaskInfo(),
+-                            attachedTask.mCallingPackage,
+-                            activityOptions);
+             mService.deferWindowLayout();
+             try {
+                 if (shouldIntercept) {
+diff --git a/services/core/java/com/android/server/wm/AppCompatSafeRegionPolicy.java b/services/core/java/com/android/server/wm/AppCompatSafeRegionPolicy.java
+index 901d17e9f0276dd4cccc999eebca7542ec5de5c3..bfc79d6c326ab3e780951b0db75f15bb4fcbc523 100644
+--- a/services/core/java/com/android/server/wm/AppCompatSafeRegionPolicy.java
++++ b/services/core/java/com/android/server/wm/AppCompatSafeRegionPolicy.java
+@@ -18,6 +18,7 @@ package com.android.server.wm;
+ 
+ import static android.internal.perfetto.protos.Windowmanagerservice.ActivityRecordProto.SAFE_REGION_BOUNDS;
+ import static android.view.WindowManager.PROPERTY_COMPAT_ALLOW_SAFE_REGION_LETTERBOXING;
++import static android.window.DisplayAreaOrganizer.FEATURE_UNDEFINED;
+ 
+ import android.annotation.NonNull;
+ import android.content.pm.PackageManager;
+@@ -38,6 +39,8 @@ class AppCompatSafeRegionPolicy {
+     final PackageManager mPackageManager;
+     // Whether the Activity needs to be in the safe region bounds.
+     private boolean mNeedsSafeRegionBounds = false;
++    private int mStoreSignInPanel = FEATURE_UNDEFINED;
++    private boolean mUsingStoreSignInBounds;
+     // Denotes the latest safe region bounds. Can be empty if the activity or the ancestors do
+     // not have any safe region bounds.
+     @NonNull
+@@ -91,6 +94,18 @@ class AppCompatSafeRegionPolicy {
+      * @return latest safe region bounds as set on an ancestor window container.
+      */
+     public Rect getLatestSafeRegionBounds() {
++        return getLatestSafeRegionBounds(mActivityRecord.getParent() != null
++                ? mActivityRecord.getParent().getConfiguration() : null);
++    }
++
++    Rect getLatestSafeRegionBounds(Configuration parentConfig) {
++        final TaskDisplayArea panel = getStoreSignInPanel();
++        mUsingStoreSignInBounds = panel != null && parentConfig != null
++                && DuoDisplayAreaPolicyProvider.resolveStoreSignInBounds(panel, parentConfig,
++                        mLatestSafeRegionBounds);
++        if (mUsingStoreSignInBounds) {
++            return mLatestSafeRegionBounds;
++        }
+         if (!allowSafeRegionLetterboxing() || !getNeedsSafeRegionBounds()) {
+             mLatestSafeRegionBounds.setEmpty();
+             return null;
+@@ -105,17 +120,35 @@ class AppCompatSafeRegionPolicy {
+         return latestSafeRegionBounds;
+     }
+ 
++    TaskDisplayArea getStoreSignInPanel() {
++        final TaskDisplayArea panel = DuoDisplayAreaPolicyProvider.storeSignInPanel(
++                mActivityRecord, mStoreSignInPanel);
++        if (panel != null) {
++            if (!allowSafeRegionLetterboxing()) return null;
++            mStoreSignInPanel = panel.mFeatureId;
++        }
++        return panel;
++    }
++
++    int getRememberedStoreSignInPanel() {
++        return mStoreSignInPanel;
++    }
++
+     /**
+      * Computes bounds when letterboxing is required only for the safe region bounds if needed.
+      */
+     public void resolveSafeRegionBoundsConfigurationIfNeeded(@NonNull Configuration resolvedConfig,
+             @NonNull Configuration newParentConfig) {
+         // If activity can not be letterboxed for a safe region only.
+-        if (!isLetterboxedForSafeRegionOnlyAllowed()) {
++        if (!isLetterboxedForSafeRegionOnlyAllowed(newParentConfig)) {
+             return;
+         }
+         resolvedConfig.windowConfiguration.setBounds(mLatestSafeRegionBounds);
+         mActivityRecord.computeConfigByResolveHint(resolvedConfig, newParentConfig);
++        if (mUsingStoreSignInBounds) {
++            resolvedConfig.smallestScreenWidthDp = Math.min(resolvedConfig.screenWidthDp,
++                    resolvedConfig.screenHeightDp);
++        }
+     }
+ 
+     /**
+@@ -130,11 +163,17 @@ class AppCompatSafeRegionPolicy {
+      * the safe region bounds are contained within the parent bounds.
+      */
+     boolean isLetterboxedForSafeRegionOnlyAllowed() {
+-        return !mActivityRecord.areBoundsLetterboxed() && getLatestSafeRegionBounds() != null
++        return mActivityRecord.getParent() != null
++                && isLetterboxedForSafeRegionOnlyAllowed(mActivityRecord.getParent().getConfiguration());
++    }
++
++    private boolean isLetterboxedForSafeRegionOnlyAllowed(Configuration parentConfig) {
++        return !mActivityRecord.areBoundsLetterboxed() && getLatestSafeRegionBounds(parentConfig) != null
+                 // TODO(b/403628576): Remove once activity embedding activities support letterboxing
+                 && mActivityRecord.getOrganizedTaskFragment() == null
+                 && mActivityRecord.getParent() != null
+-                && mActivityRecord.getParent().getBounds().contains(getLatestSafeRegionBounds());
++                && (mUsingStoreSignInBounds ? parentConfig.windowConfiguration.getBounds()
++                        : mActivityRecord.getParent().getBounds()).contains(mLatestSafeRegionBounds);
+     }
+ 
+     /**
+diff --git a/services/core/java/com/android/server/wm/DisplayAreaPolicy.java b/services/core/java/com/android/server/wm/DisplayAreaPolicy.java
+index 80b9cd0bc166f28c9ec0041d93e9f8c85e0cce56..f39e51b609a0140fa41ca8ea2d7e9452338913b9 100644
+--- a/services/core/java/com/android/server/wm/DisplayAreaPolicy.java
++++ b/services/core/java/com/android/server/wm/DisplayAreaPolicy.java
+@@ -140,7 +140,7 @@ public abstract class DisplayAreaPolicy {
+                     .build(wmService);
+         }
+ 
+-        private void configureTrustedHierarchyBuilder(HierarchyBuilder rootHierarchy,
++        void configureTrustedHierarchyBuilder(HierarchyBuilder rootHierarchy,
+                 WindowManagerService wmService, DisplayContent content) {
+             // WindowedMagnification should be on the top so that there is only one surface
+             // to be magnified.
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+index c55085d3e41615f1d8c182078ba0319e3d391306..6560ceb00dbfb8599761ce222929335bf09f9326 100644
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -625,6 +625,9 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+      * new task the user wants to interact with.
+      */
+     ActivityRecord mFocusedApp = null;
++    @Nullable TaskDisplayArea mDuoLastInputPanel;
++    boolean mDuoHomeOverSpannedTask;
++    @Nullable Task mDuoForegroundSpan;
+ 
+     /**
+      * We only respect the orientation request from apps below this {@link TaskDisplayArea}.
+@@ -3239,6 +3242,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         super.onConfigurationChanged(newParentConfig);
+         mPinnedTaskController.onPostDisplayConfigurationChanged();
+         // Update IME parent if needed.
++        DuoDisplayAreaPolicyProvider.updateImeBounds(this, mImeContainer, mImeLayeringTarget);
+         updateImeParent();
+ 
+         // Update surface for MediaProjection, if this DisplayContent is being used for recording.
+@@ -3641,6 +3645,14 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+      * If xPpi or yDpi is equal to {@link #INVALID_DPI}, the values are ignored.
+      */
+     void setForcedSize(int width, int height, float xDPI, float yDPI) {
++        setForcedSize(width, height, xDPI, yDPI, true);
++    }
++
++    void setDuoPostureSize(int width, int height) {
++        setForcedSize(width, height, INVALID_DPI, INVALID_DPI, false);
++    }
++
++    private void setForcedSize(int width, int height, float xDPI, float yDPI, boolean persist) {
+         mIsSizeForced = mInitialDisplayWidth != width || mInitialDisplayHeight != height;
+         if (mIsSizeForced) {
+             if (mMaxUiWidth > 0 && width > mMaxUiWidth) {
+@@ -3663,7 +3675,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         if (!mIsSizeForced) {
+             width = height = 0;
+         }
+-        mWmService.mDisplayWindowSettings.setForcedSize(this, width, height);
++        if (persist) mWmService.mDisplayWindowSettings.setForcedSize(this, width, height);
+     }
+ 
+     /** Returns a reasonable size for setting forced display size. */
+@@ -4680,6 +4692,8 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         final boolean allowAttachToApp = (mMagnificationSpec == null);
+ 
+         return allowAttachToApp && isImeControlledByApp()
++                && !(DuoDisplayAreaPolicyProvider.isActive() && isDefaultDisplay
++                        && !mImeContainer.getRequestedOverrideBounds().isEmpty())
+                 && mImeLayeringTarget != null
+                 && mImeLayeringTarget.mActivityRecord != null
+                 && mImeLayeringTarget.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
+@@ -4805,6 +4819,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         // where the IME layering target does not change but the IME input target does (for example,
+         // IME moving to a SurfaceControlViewHost) we have to continue executing this function,
+         // otherwise there is no work to do.
++        DuoDisplayAreaPolicyProvider.updateImeBounds(this, mImeContainer, target);
+         if (target == mImeLayeringTarget && mLastImeInputTarget == mImeInputTarget) {
+             return;
+         }
+diff --git a/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..93c053e32b037b2168fa1dbb158abc549cd2f00c
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/DuoDisplayAreaPolicyProvider.java
+@@ -0,0 +1,715 @@
++/*
++ * Copyright (C) 2026 The Duo-DE Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.wm;
++
++import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
++import static android.app.WindowConfiguration.WINDOWING_MODE_UNDEFINED;
++import static android.window.DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER;
++import static android.window.DisplayAreaOrganizer.FEATURE_UNDEFINED;
++import static android.window.DisplayAreaOrganizer.FEATURE_VENDOR_FIRST;
++
++import android.annotation.Nullable;
++import android.app.ActivityOptions;
++import android.content.ContentResolver;
++import android.content.Intent;
++import android.content.res.Configuration;
++import android.graphics.Rect;
++import android.os.Build;
++import android.os.SystemProperties;
++import android.provider.Settings;
++import android.text.TextUtils;
++import android.view.Display;
++import android.util.DisplayMetrics;
++import android.util.Slog;
++import android.view.MotionEvent;
++import android.window.WindowContainerTransaction.HierarchyOp;
++
++import com.android.internal.policy.DuoPanelGeometry;
++import com.android.server.wm.DisplayAreaPolicyBuilder.HierarchyBuilder;
++
++import java.util.ArrayList;
++import java.util.function.Consumer;
++import java.util.List;
++
++/**
++ * Surface Duo display area policy: one panel = one {@link DisplayAreaGroup} with its own TaskDisplayArea, so an app
++ * launched into a panel gets a plain panel-sized (1344x1892) configuration and never sees the hinge. Home and spanned
++ * apps stay in the default TaskDisplayArea that covers the whole display.
++ *
++ * Enabled on the Surface Duo family at display creation. A persistent false value for
++ * {@code persist.debug.phh.duo.panels} selects the platform default after restarting.
++ */
++public class DuoDisplayAreaPolicyProvider implements DisplayAreaPolicy.Provider {
++    private static final String TAG = "DuoDisplayAreaPolicy";
++
++    /** Group (root) and task container of the first and of the second panel; vendor feature ids. */
++    public static final int FEATURE_PANEL_0 = FEATURE_VENDOR_FIRST + 1;
++    public static final int FEATURE_PANEL_0_TASKS = FEATURE_VENDOR_FIRST + 2;
++    public static final int FEATURE_PANEL_1 = FEATURE_VENDOR_FIRST + 3;
++    public static final int FEATURE_PANEL_1_TASKS = FEATURE_VENDOR_FIRST + 4;
++
++    /** True once the two panel hierarchy has been built for the default display. */
++    private static volatile boolean sActive;
++
++    static boolean isActive() {
++        return sActive;
++    }
++
++    @Override
++    public DisplayAreaPolicy instantiate(WindowManagerService wmService, DisplayContent content,
++            RootDisplayArea root, ImeContainer imeContainer) {
++        final String device = SystemProperties.get("ro.product.vendor.device", Build.DEVICE);
++        final DuoPanelGeometry.Spec spec = DuoPanelGeometry.forDevice(device);
++        if (spec == null || !content.isDefaultDisplay
++                || !panelsEnabled()) {
++            return new DisplayAreaPolicy.DefaultProvider().instantiate(
++                    wmService, content, root, imeContainer);
++        }
++        Slog.i(TAG, "Two panel display area policy for " + device);
++        sActive = true;
++        if ("duo2".equals(device)) DuoFoldController.attach(wmService, content, spec);
++
++        // Root: what the platform default builds, so system UI windows, the IME, home and spanned apps behave as before.
++        final TaskDisplayArea defaultTda = new TaskDisplayArea(wmService, "DefaultTaskDisplayArea",
++                FEATURE_DEFAULT_TASK_CONTAINER, false /* createdByOrganizer */, true /* canHostHomeTask */);
++        defaultTda.setDuoPanelsActive(true);
++        final List<TaskDisplayArea> rootTdas = new ArrayList<>();
++        rootTdas.add(defaultTda);
++        final HierarchyBuilder rootHierarchy = new HierarchyBuilder(root);
++        rootHierarchy.setImeContainer(imeContainer).setTaskDisplayAreas(rootTdas);
++        if (content.isTrusted()) {
++            new DisplayAreaPolicy.DefaultProvider().configureTrustedHierarchyBuilder(
++                    rootHierarchy, wmService, content);
++        }
++
++        content.registerPointerEventListener(event -> {
++            if (event.getActionMasked() != MotionEvent.ACTION_DOWN) return;
++            synchronized (wmService.mGlobalLock) {
++                final TaskDisplayArea panel = content.getItemFromTaskDisplayAreas(tda ->
++                        tda.getRootDisplayArea() instanceof PanelGroup
++                                && tda.getBounds().contains((int) event.getRawX(), (int) event.getRawY())
++                                ? tda : null);
++                if (panel != null) content.mDuoLastInputPanel = panel;
++            }
++        });
++        return new DisplayAreaPolicyBuilder(content.getDisplayId(), rootHierarchy)
++                .addDisplayAreaGroupHierarchy(panel(wmService, spec, 0, FEATURE_PANEL_0, FEATURE_PANEL_0_TASKS))
++                .addDisplayAreaGroupHierarchy(panel(wmService, spec, 1, FEATURE_PANEL_1, FEATURE_PANEL_1_TASKS))
++                .build(wmService);
++    }
++
++    private static boolean panelsEnabled() {
++        return SystemProperties.getBoolean("persist.debug.phh.duo.panels",
++                SystemProperties.getBoolean("persist.sys.phh.duo.panels", true));
++    }
++
++    /**
++     * Home on a panel: hides every root task of the panel that holds the focused root task, so home (which is
++     * transparent where it has no icon) shows through on that panel only and the other panel keeps its app. Hidden
++     * tasks are not drawn and their activities stop, as after Home on a phone. A task launched or moved to front in
++     * the panel clears the flag again (see TaskDisplayArea.positionChildTaskAt).
++     */
++    /** True while a touch (or setFocusedTask) is only moving focus to a window, which is not a Home action. */
++    private static boolean sFocusChange;
++
++    /**
++     * Moves the activity's task to top because it got focus (a touch on its window). If that task is home it must not
++     * minimize the focused panel: tapping the home window on an empty panel is not pressing Home. Runs under the
++     * activity task manager lock, so the flag cannot be seen by another thread's Home action.
++     */
++    static boolean moveToTopByFocus(ActivityRecord r, String reason) {
++        final TaskDisplayArea area = r.getTaskDisplayArea();
++        if (area != null && area.getRootDisplayArea() instanceof PanelGroup) {
++            // A pending tap/focus callback for the formerly visible panel cannot uncover it.
++            if (hasForegroundSpan(r.getDisplayContent())) return false;
++            r.getDisplayContent().mDuoLastInputPanel = area;
++        }
++        final boolean old = sFocusChange;
++        sFocusChange = true;
++        try {
++            return r.moveFocusableActivityToTop(reason);
++        } finally {
++            sFocusChange = old;
++        }
++    }
++
++    @Nullable
++    static TaskDisplayArea navigationPanel(DisplayContent display, @Nullable Rect sourceBounds) {
++        if (!sActive || display == null || !display.isDefaultDisplay) return null;
++        final TaskDisplayArea folded = DuoFoldController.activeArea(display);
++        if (folded != null) return folded;
++        final TaskDisplayArea first = display.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_PANEL_0_TASKS ? tda : null);
++        final TaskDisplayArea second = display.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_PANEL_1_TASKS ? tda : null);
++        if (first == null || second == null || first.getBounds().isEmpty()
++                || second.getBounds().isEmpty() || first.getBounds().equals(second.getBounds())) {
++            return null;
++        }
++        final ActivityRecord focused = display.mFocusedApp;
++        if (isSpannedForeground(display)) {
++            return null; // An explicitly spanned app owns the full display.
++        }
++        if (sourceBounds != null) {
++            final int x = sourceBounds.centerX();
++            final int y = sourceBounds.centerY();
++            if (first.getBounds().contains(x, y)) return first;
++            if (second.getBounds().contains(x, y)) return second;
++        }
++        if (display.mDuoLastInputPanel != null) return display.mDuoLastInputPanel;
++        if (focused != null && focused.getTaskDisplayArea() == second) return second;
++        return first;
++    }
++
++    /** A foreground request can complete before a formerly hidden Overview card draws. */
++    static boolean activateSpannedTask(Task task, ActivityRecord activity) {
++        final DisplayContent display = task.getDisplayContent();
++        if (!sActive || display == null || !display.isDefaultDisplay || !task.isRootTask()
++                || !task.isActivityTypeStandard() || task.getWindowingMode() != WINDOWING_MODE_FULLSCREEN
++                || task.getTaskDisplayArea() != display.getDefaultTaskDisplayArea()
++                || !activity.isFocusable() || !activity.showToCurrentUser()
++                || display.isKeyguardLocked() || !hasOpenPanels(display)) return false;
++        setForegroundSpan(display, task);
++        display.mDuoHomeOverSpannedTask = false;
++        updateOrder(display);
++        display.mWmService.mRoot.ensureActivitiesVisible();
++        return true;
++    }
++
++    /** Selecting the running Overview card restores its task through a Shell transaction. */
++    static void restoreSpannedTaskAfterOverview(List<HierarchyOp> ops) {
++        if (!sActive || ops.size() < 2) return;
++        Task overview = null;
++        for (int i = ops.size() - 1; i >= 0; --i) {
++            final HierarchyOp op = ops.get(i);
++            if (op.getType() == HierarchyOp.HIERARCHY_OP_TYPE_RESTORE_TRANSIENT_ORDER) {
++                final WindowContainer<?> wc = WindowContainer.fromBinder(op.getContainer());
++                if (wc == null || wc.asTask() == null || !wc.asTask().isActivityTypeHomeOrRecents()) return;
++                overview = wc.asTask().getRootTask();
++            } else if (op.getType() == HierarchyOp.HIERARCHY_OP_TYPE_REORDER && op.getToTop()) {
++                if (overview == null || overview.getParent() == null) return;
++                // Shell restores targets back to front. Only the last promoted task can own the span.
++                final WindowContainer<?> wc = WindowContainer.fromBinder(op.getContainer());
++                final Task task = wc == null ? null : wc.asTask();
++                if (task == null || task.getParent() != overview.getParent()
++                        || task.compareTo(overview) <= 0 || task.isForceHidden()
++                        || task.mCreatedByOrganizer) return;
++                final ActivityRecord top = task.getTopNonFinishingActivity();
++                if (top != null) activateSpannedTask(task, top);
++                return;
++            }
++        }
++    }
++
++    static void finishSpannedFocus(Task task, ActivityRecord top, String reason) {
++        final DisplayContent display = task.getDisplayContent();
++        if (display != null && display.mDuoForegroundSpan == task && display.mFocusedApp != top
++                && top.isState(ActivityRecord.State.RESUMED)
++                && top == display.mWmService.mRoot.getTopResumedActivity()) {
++            // Both activities can already be resumed; this case has no new resume callback.
++            top.mAtmService.setLastResumedActivityUncheckLocked(top, reason);
++        }
++    }
++
++    /** Called under the global lock immediately before an existing recents task can be restored or reparented. */
++    static boolean canRecallOnPanel(Task task, ActivityOptions options) {
++        if (!sActive || task == null || !task.isRootTask() || !task.isActivityTypeStandard()
++                || task.getWindowingMode() != WINDOWING_MODE_FULLSCREEN) return false;
++        final int destination = options.getLaunchTaskDisplayAreaFeatureId();
++        if ((destination != FEATURE_PANEL_0_TASKS && destination != FEATURE_PANEL_1_TASKS)
++                || options.getLaunchRootTask() != null || options.getLaunchTaskDisplayArea() != null) return false;
++        final DisplayContent display = task.getDisplayContent();
++        if (display == null || !display.isDefaultDisplay || !hasOpenPanels(display)
++                || DuoFoldController.activeArea(display) != null
++                || (options.getLaunchDisplayId() != Display.INVALID_DISPLAY
++                        && options.getLaunchDisplayId() != display.getDisplayId())) return false;
++        final TaskDisplayArea area = task.getTaskDisplayArea();
++        if (area == null || (area.mFeatureId != FEATURE_PANEL_0_TASKS && area.mFeatureId != FEATURE_PANEL_1_TASKS)) {
++            return false;
++        }
++        return area.mFeatureId == destination || (!task.isVisible() && !task.isVisibleRequested());
++    }
++
++    private static boolean hasOpenPanels(DisplayContent display) {
++        final Rect bounds = display.getBounds();
++        final int mode = DuoPanelGeometry.mode(DuoPanelGeometry.forDevice(SystemProperties.get(
++                "ro.product.vendor.device", Build.DEVICE)), bounds.width(), bounds.height());
++        return mode == DuoPanelGeometry.MODE_SPANNED || mode == DuoPanelGeometry.MODE_GAPLESS;
++    }
++
++    static boolean isCoveredBySpan(TaskFragment fragment, ActivityRecord starting) {
++        if (!sActive || !(fragment.getRootDisplayArea() instanceof PanelGroup)) return false;
++        final DisplayContent display = fragment.getDisplayContent();
++        if (display == null || !display.isDefaultDisplay || !hasForegroundSpan(display)) return false;
++        // Separate panel TDAs have no common task parent with the full-display app.
++        // Respect the usual visibility of activities behind a translucent fullscreen task.
++        return !display.mDuoForegroundSpan.isTranslucent(starting);
++    }
++
++    static void setForegroundSpan(DisplayContent display, @Nullable Task task) {
++        if (display.mDuoForegroundSpan == task) return;
++        display.mDuoForegroundSpan = task;
++        final TransitionController transitions = display.mTransitionController;
++        if (transitions.isCollecting()) {
++            display.forAllRootTasks((Consumer<Task>) peer -> {
++                if (peer.getRootDisplayArea() instanceof PanelGroup) transitions.collect(peer);
++            });
++        }
++        // A release can happen during visibility calculation or before a reparent completes.
++        // Re-evaluate after this operation has established the final task order.
++        final WindowManagerService wm = display.mWmService;
++        wm.mH.post(() -> {
++            synchronized (wm.mGlobalLock) {
++                wm.mRoot.ensureActivitiesVisible();
++            }
++        });
++    }
++
++    static boolean hasForegroundSpan(DisplayContent display) {
++        final Task selected = display.mDuoForegroundSpan;
++        if (selected == null) return false;
++        final TaskDisplayArea area = display.getDefaultTaskDisplayArea();
++        final Task home = area.getRootHomeTask();
++        if (selected.getParent() == area && selected.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
++                && selected.getTopNonFinishingActivity() != null && !selected.isForceHidden()
++                && (home == null || selected.compareTo(home) > 0) && hasOpenPanels(display)) {
++            return true;
++        }
++        setForegroundSpan(display, null);
++        return false;
++    }
++
++    private static boolean isSpannedForeground(DisplayContent display) {
++        if (hasForegroundSpan(display)) return true;
++        final ActivityRecord focused = display.mFocusedApp;
++        return focused != null && focused.isActivityTypeStandard()
++                && focused.getTaskDisplayArea() == display.getDefaultTaskDisplayArea()
++                && focused.isVisibleRequested();
++    }
++
++    static void minimizeFocusedPanel(DisplayContent display) {
++        if (display == null || sFocusChange) return;
++        final Task focused = display.getFocusedRootTask();
++        final Transition transition = display.mTransitionController.getCollectingTransition();
++        TaskDisplayArea panelTasks = transition != null && transition.mDuoRecentsPanel != null
++                ? transition.mDuoRecentsPanel : navigationPanel(display, null);
++        if (panelTasks == null) {
++            if (isSpannedForeground(display)) {
++                // Home/Overview replaces a full-display app on both panels. Leave both panel stacks
++                // intact so moving the spanned app to one side can expose its original peer again.
++                setForegroundSpan(display, null);
++                display.mDuoHomeOverSpannedTask = true;
++                return;
++            }
++            if (focused == null || !(focused.getRootDisplayArea() instanceof PanelGroup)) return;
++            panelTasks = focused.getDisplayArea();
++        }
++        display.mDuoHomeOverSpannedTask = false;
++        // Transient Overview normally captures its closing app when the transition finishes.
++        // This panel's force-hide stops that app and releases its buffers before then.
++        final Task leaving = panelTasks.getTask(t -> t.isLeafTask() && t.isActivityTypeStandard()
++                && !t.inPinnedWindowingMode() && t.isVisible());
++        if (leaving != null) {
++            display.mWmService.mTaskSnapshotController.recordSnapshot(leaving);
++        }
++        final List<Task> tasks = new ArrayList<>();
++        panelTasks.forAllRootTasks((Consumer<Task>) tasks::add);   // collect first: hiding moves tasks to the back
++        Slog.i(TAG, "Home: minimizing " + panelTasks.getName() + " (" + tasks.size() + " tasks)");
++        // With shell transitions a visibility change only reaches the surfaces if the container is part of the
++        // transition being collected (the Home start); collect each task before hiding it.
++        final TransitionController transitions = display.mTransitionController;
++        for (int i = 0; i < tasks.size(); i++) {
++            if (transitions.isCollecting()) {
++                transitions.collect(tasks.get(i));
++            }
++            tasks.get(i).setForceHidden(Task.FLAG_FORCE_HIDDEN_FOR_DUO_HOME, true /* set */);
++        }
++        // Hiding a task only takes effect (activities stop, surfaces go away) in a visibility pass, which the Home
++        // start has already done or skips; run one right after, outside the current call chain.
++        final WindowManagerService wms = display.mWmService;
++        wms.mH.post(() -> {
++            synchronized (wms.mGlobalLock) {
++                wms.mRoot.ensureActivitiesVisible();
++            }
++        });
++    }
++
++    /**
++     * The panel a launch should go to, from where the user tapped. A launcher passes the on-screen rectangle of the
++     * tapped icon as the intent's source bounds; the panel containing it gets the new task, so an icon on the left
++     * opens its app on the left screen and one on the right on the right, whichever launcher is home (no launcher
++     * specific code). Only for a new LAUNCHER task started from the home activity while both panels are side by side;
++     * anything else keeps the platform choice (the default, spanned area).
++     */
++    @Nullable
++    static TaskDisplayArea panelForLaunch(DisplayContent dc, @Nullable ActivityRecord source,
++            @Nullable ActivityRecord record, @Nullable Task existingTask) {
++        if (!sActive || dc == null || record == null || record.intent == null) return null;
++        if (record.isActivityTypeRecents() || record.isActivityTypeHome()) {
++            if (source != null && source.getDisplayId() != dc.getDisplayId()) return null;
++            final TaskDisplayArea panel = navigationPanel(dc, record.intent.getSourceBounds());
++            if (record.isActivityTypeRecents()) return panel;
++            if (panel != null && record.intent.getSourceBounds() != null) {
++                dc.mDuoLastInputPanel = panel;
++            }
++            return null;
++        }
++        // An app that already has a task is moved to / kept on the tapped panel; without this the platform falls back
++        // to the launcher's task area and pulls the task out of its panel into the spanned area.
++        final TaskDisplayArea folded = DuoFoldController.activeArea(dc);
++        if (folded != null && record.isActivityTypeStandard()
++                && (source == null || source.getDisplayId() == dc.getDisplayId())) {
++            return folded;
++        }
++        if (existingTask != null && !existingTask.isActivityTypeStandard()) return null;
++        if (source == null || !source.isActivityTypeHome()
++                || source.getDisplayId() != dc.getDisplayId()) return null;
++        final Rect sb = record.intent.getSourceBounds();
++        if (!record.intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return null;
++        final TaskDisplayArea first = dc.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_PANEL_0_TASKS ? tda : null);
++        final TaskDisplayArea second = dc.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_PANEL_1_TASKS ? tda : null);
++        if (first == null || second == null) return null;
++        final Rect b0 = first.getBounds();
++        final Rect b1 = second.getBounds();
++        if (b0.equals(b1) || b0.isEmpty() || b1.isEmpty()) return null;   // single panel posture or unknown size
++        // A keyboard or accessibility launch may have no source rectangle. Use panel zero.
++        final int x = sb == null ? b0.centerX() : sb.centerX();
++        final int y = sb == null ? b0.centerY() : sb.centerY();
++        final boolean in0 = b0.contains(x, y);
++        final boolean in1 = b1.contains(x, y);
++        final TaskDisplayArea target = in0 != in1 ? (in0 ? first : second)
++                // On the hinge or outside both: the nearer panel
++                : (distance(b0, x, y) <= distance(b1, x, y) ? first : second);
++        if (existingTask != null && existingTask.isForceHidden()) {
++            // a minimized app launched again comes back
++            existingTask.setForceHidden(Task.FLAG_FORCE_HIDDEN_FOR_DUO_HOME, false /* set */);
++        }
++        return shouldAutoSpan(dc, record) ? dc.getDefaultTaskDisplayArea() : target;
++    }
++
++    /** The user preference applies only to ordinary app-icon launches on this product. */
++    private static boolean shouldAutoSpan(DisplayContent display, ActivityRecord record) {
++        if (!"duo2".equals(SystemProperties.get("ro.product.vendor.device", Build.DEVICE))
++                || !Intent.ACTION_MAIN.equals(record.intent.getAction())
++                || !record.isActivityTypeStandardOrUndefined()) return false;
++        final ContentResolver settings = display.mWmService.mContext.getContentResolver();
++        if (Settings.Secure.getIntForUser(settings, "duo_auto_span_enabled", 1,
++                record.mUserId) == 0) return false;
++        if (Settings.Secure.getIntForUser(settings, "duo_span_by_default", 0,
++                record.mUserId) != 0) return true;
++        final String packages = Settings.Secure.getStringForUser(
++                settings, "duo_auto_span_apps", record.mUserId);
++        if (TextUtils.isEmpty(packages)) return false;
++        final TextUtils.SimpleStringSplitter list = new TextUtils.SimpleStringSplitter(':');
++        list.setString(packages);
++        for (String name : list) {
++            if (record.packageName.equals(name)) return true;
++        }
++        return false;
++    }
++
++    /** Returns the other usable panel for an external web link opened by a visible activity. */
++    @Nullable
++    static TaskDisplayArea peerForWebLink(@Nullable ActivityRecord source, ActivityRecord target,
++            @Nullable ActivityOptions options) {
++        if (!sActive || source == null || !target.intent.isWebIntent() || target.resultTo != null
++                || source.mUserId != target.mUserId || !source.isVisibleRequested()
++                || !source.isActivityTypeStandardOrUndefined() || !target.isActivityTypeStandardOrUndefined()
++                || target.isResolverOrDelegateActivity() || source.isEmbedded()
++                || source.mLaunchRootTask != null || source.getLaunchedFromBubble()
++                || (target.intent.getFlags() & (Intent.FLAG_ACTIVITY_CLEAR_TASK
++                        | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)) != 0) return null;
++        if (options != null && (ActivityOptions.hasLaunchTargetContainer(options)
++                || options.getLaunchWindowingMode() != WINDOWING_MODE_UNDEFINED
++                || options.getLaunchBounds() != null || options.isLaunchIntoPip()
++                || options.getLaunchTaskBehind() || options.getTaskOverlay()
++                || options.getAvoidMoveToFront())) return null;
++
++        // The resolver stays with the caller until a handler is chosen. It starts that handler
++        // as the original caller, so choosing the originating app still counts as local navigation.
++        final String origin = source.isResolverOrDelegateActivity()
++                ? source.launchedFromPackage : source.packageName;
++        if (origin == null || origin.equals(target.packageName)) return null;
++        final Task task = source.getTask();
++        final DisplayContent display = source.getDisplayContent();
++        if (task == null || !task.isRootTask() || task.inMultiWindowMode() || task.mCreatedByOrganizer
++                || task.isLaunchAdjacentDisabled() || display == null || !display.isDefaultDisplay
++                || display.isKeyguardLocked() || !hasOpenPanels(display)) return null;
++        // Respect a unique handler already in the caller's own back stack.
++        if (target.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK
++                && task.getActivity(a -> a.mActivityComponent.equals(target.mActivityComponent)) != null) {
++            return null;
++        }
++        final TaskDisplayArea from = source.getTaskDisplayArea();
++        if (from == null || (from.mFeatureId != FEATURE_PANEL_0_TASKS
++                && from.mFeatureId != FEATURE_PANEL_1_TASKS)) return null;
++        final int peerId = from.mFeatureId == FEATURE_PANEL_0_TASKS
++                ? FEATURE_PANEL_1_TASKS : FEATURE_PANEL_0_TASKS;
++        final TaskDisplayArea peer = display.getItemFromTaskDisplayAreas(
++                area -> area.mFeatureId == peerId ? area : null);
++        // Navigation already accounts for a foreground span and folded-panel confirmation.
++        return peer != null && navigationPanel(display, from.getBounds()) == from
++                && navigationPanel(display, peer.getBounds()) == peer ? peer : null;
++    }
++
++    /** Resolves a task-by-ID lookup before the platform maps a display ID to its default area. */
++    @Nullable
++    static TaskDisplayArea areaForTaskById(DisplayContent display, @Nullable Task task,
++            @Nullable ActivityOptions options) {
++        if (!sActive || display == null || !display.isDefaultDisplay || options == null
++                || task == null || !task.isLeafTask() || !task.isActivityTypeStandardOrUndefined()
++                || task.mCreatedByOrganizer || task.inMultiWindowMode()
++                || (task.getParent() != null && (!task.isRootTask() || task.getDisplayContent() != display))
++                || (options.getLaunchDisplayId() != Display.INVALID_DISPLAY
++                        && options.getLaunchDisplayId() != display.getDisplayId())
++                || options.getLaunchBounds() != null
++                || (options.getLaunchWindowingMode() != WINDOWING_MODE_UNDEFINED
++                        && options.getLaunchWindowingMode() != WINDOWING_MODE_FULLSCREEN)) {
++            return null;
++        }
++        final int feature = options.getLaunchTaskDisplayAreaFeatureId();
++        final TaskDisplayArea current = task.getTaskDisplayArea();
++        if (feature == FEATURE_UNDEFINED) {
++            // Display 0 identifies both panels. Selecting an existing card keeps its current area.
++            return current;
++        }
++        if (feature != FEATURE_DEFAULT_TASK_CONTAINER && feature != FEATURE_PANEL_0_TASKS
++                && feature != FEATURE_PANEL_1_TASKS) return null;
++        final Rect bounds = display.getBounds();
++        final int mode = DuoPanelGeometry.mode(DuoPanelGeometry.forDevice(SystemProperties.get(
++                "ro.product.vendor.device", Build.DEVICE)), bounds.width(), bounds.height());
++        if (mode == DuoPanelGeometry.MODE_SINGLE) {
++            return current != null ? current : navigationPanel(display, null);
++        }
++        if (mode != DuoPanelGeometry.MODE_SPANNED && mode != DuoPanelGeometry.MODE_GAPLESS) return null;
++        return display.getItemFromTaskDisplayAreas(area -> area.mFeatureId == feature ? area : null);
++    }
++
++    static boolean moveToRequestedArea(@Nullable Task task, @Nullable ActivityOptions options) {
++        if (task == null || options == null
++                || options.getLaunchTaskDisplayAreaFeatureId() == FEATURE_UNDEFINED) {
++            return false;
++        }
++        final TaskDisplayArea target = areaForTaskById(task.getDisplayContent(), task, options);
++        if (target == null) return false;
++        task.setForceHidden(Task.FLAG_FORCE_HIDDEN_FOR_DUO_HOME, false);
++        if (target == task.getTaskDisplayArea()) return false;
++        task.reparent(target, true /* onTop */);
++        return true;
++    }
++
++    /** Keep Play's account flow on the glass that invoked it, within the original Store task. */
++    @Nullable
++    static TaskDisplayArea storeSignInPanel(ActivityRecord activity, int remembered) {
++        if (!sActive || !"com.google.android.gms".equals(activity.packageName)) return null;
++        switch (activity.mActivityComponent.getClassName()) {
++            case "com.google.android.gms.auth.uiflows.addaccount.PreAddAccountActivity":
++            case "com.google.android.gms.auth.uiflows.addaccount.WrapperControlledActivity":
++            case "com.google.android.gms.auth.uiflows.minutemaid.MinuteMaidActivity":
++                break;
++            default:
++                return null;
++        }
++        final Task task = activity.getTask();
++        final DisplayContent display = activity.getDisplayContent();
++        if (task == null || task.realActivity == null
++                || !"com.android.vending".equals(task.realActivity.getPackageName())
++                || display == null || !display.isDefaultDisplay
++                || task.getTaskDisplayArea() != display.getDefaultTaskDisplayArea()
++                || task.getWindowingMode() != WINDOWING_MODE_FULLSCREEN
++                || activity.getOrganizedTaskFragment() != null
++                || DuoFoldController.activeArea(display) != null || !hasOpenPanels(display)) {
++            return null;
++        }
++        if (remembered == FEATURE_UNDEFINED) {
++            final ActivityRecord previous = task.getActivityBelow(activity);
++            if (previous != null) {
++                remembered = previous.mAppCompatController.getSafeRegionPolicy()
++                        .getRememberedStoreSignInPanel();
++            }
++        }
++        if (remembered == FEATURE_UNDEFINED && display.mDuoLastInputPanel != null) {
++            remembered = display.mDuoLastInputPanel.mFeatureId;
++        }
++        final int feature = remembered == FEATURE_PANEL_1_TASKS
++                ? FEATURE_PANEL_1_TASKS : FEATURE_PANEL_0_TASKS;
++        final TaskDisplayArea panel = display.getItemFromTaskDisplayAreas(
++                area -> area.mFeatureId == feature ? area : null);
++        return panel;
++    }
++
++    static boolean resolveStoreSignInBounds(TaskDisplayArea panel, Configuration parent, Rect out) {
++        if (!(panel.getRootDisplayArea() instanceof PanelGroup group)) return false;
++        final Rect display = parent.windowConfiguration.getBounds();
++        final int mode = DuoPanelGeometry.mode(group.mSpec, display.width(), display.height());
++        if (mode != DuoPanelGeometry.MODE_SPANNED && mode != DuoPanelGeometry.MODE_GAPLESS) {
++            return false;
++        }
++        // The sibling PanelGroup may still carry its old rotation during configuration dispatch.
++        final int[][] layout = DuoPanelGeometry.layout(group.mSpec, display.width(), display.height(),
++                parent.windowConfiguration.getRotation());
++        final int[] r = layout[group.mIndex];
++        out.set(display.left + r[0], display.top + r[1], display.left + r[2], display.top + r[3]);
++        return true;
++    }
++
++    /** Refresh on focus changes and rotations, including a task moving while its IME is open. */
++    static void updateImeBounds(DisplayContent display, @Nullable WindowContainer<?> ime,
++            @Nullable WindowState target) {
++        if (!sActive || !display.isDefaultDisplay || ime == null) return;
++        final Task task = target != null ? target.getTask() : null;
++        TaskDisplayArea panel = task == null ? null : task.getTaskDisplayArea();
++        if (target != null && target.mActivityRecord != null
++                && panel == display.getDefaultTaskDisplayArea()) {
++            final ActivityRecord activity = target.mActivityRecord;
++            final TaskDisplayArea signInPanel =
++                    activity.mAppCompatController.getSafeRegionPolicy().getStoreSignInPanel();
++            if (signInPanel != null && activity.getParent() != null) {
++                final Rect region = new Rect();
++                if (resolveStoreSignInBounds(signInPanel, activity.getParent().getConfiguration(),
++                        region) && region.equals(activity.getBounds())) {
++                    ime.setBounds(region);
++                    return;
++                }
++            }
++        }
++        final Rect bounds = panel != null && panel.getRootDisplayArea() instanceof PanelGroup
++                && !panel.getBounds().equals(display.getBounds()) ? panel.getBounds() : null;
++        ime.setBounds(bounds);
++    }
++
++    private static int distance(Rect r, int x, int y) {
++        final int dx = Math.max(Math.max(r.left - x, 0), x - r.right);
++        final int dy = Math.max(Math.max(r.top - y, 0), y - r.bottom);
++        return dx + dy;
++    }
++
++    /**
++     * Keeps the home / spanned task area under the panels unless it has something to show over them: the area
++     * that holds home, recents and spanned apps goes above both panels only while one of its non-home root tasks
++     * (recents, a spanned app) is visible, and under them otherwise, so home (transparent where it has no icon)
++     * only shows through an empty or minimized panel and never covers a panel app. Called after every visibility pass.
++     */
++    static void updateOrder(DisplayContent display) {
++        if (!sActive || display == null || !display.isDefaultDisplay) return;
++        final TaskDisplayArea home = display.getDefaultTaskDisplayArea();
++        final WindowContainer parent = home == null ? null : home.getParent();
++        if (parent == null) return;
++        final TaskDisplayArea first = display.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_PANEL_0_TASKS ? tda : null);
++        final TaskDisplayArea second = display.getItemFromTaskDisplayAreas(
++                tda -> tda.mFeatureId == FEATURE_PANEL_1_TASKS ? tda : null);
++        if (first == null || second == null) return;
++        final WindowContainer group0 = first.getRootDisplayArea();
++        final WindowContainer group1 = second.getRootDisplayArea();
++        if (group0 == null || group1 == null || group0.getParent() != parent || group1.getParent() != parent) return;
++
++        final boolean[] needsTop = {display.mDuoHomeOverSpannedTask || hasForegroundSpan(display)};
++        home.forAllRootTasks((java.util.function.Predicate<Task>) t -> {
++            if (!t.isActivityTypeHome() && t.isVisible()) needsTop[0] = true;
++            return needsTop[0];
++        });
++        final int homeIndex = parent.mChildren.indexOf(home);
++        final int index0 = parent.mChildren.indexOf(group0);
++        final int index1 = parent.mChildren.indexOf(group1);
++        final int highestPanel = Math.max(index0, index1);
++        final int lowestPanel = Math.min(index0, index1);
++        if (needsTop[0] && homeIndex < highestPanel) {
++            parent.positionChildAt(highestPanel, home, false /* includingParents */);
++        } else if (!needsTop[0] && homeIndex > lowestPanel) {
++            parent.positionChildAt(lowestPanel, home, false /* includingParents */);
++        }
++    }
++
++    private static HierarchyBuilder panel(WindowManagerService wmService, DuoPanelGeometry.Spec spec,
++            int index, int groupFeature, int tasksFeature) {
++        final DisplayAreaGroup group = new PanelGroup(wmService, "Panel" + index, groupFeature, spec, index);
++        final List<TaskDisplayArea> tdas = new ArrayList<>();
++        // A panel never hosts home; the spanned home stays in the default task container.
++        tdas.add(new TaskDisplayArea(wmService, "Panel" + index + "Tasks", tasksFeature,
++                false /* createdByOrganizer */, false /* canHostHomeTask */));
++        return new HierarchyBuilder(group).setTaskDisplayAreas(tdas);
++    }
++
++    /**
++     * A {@link DisplayAreaGroup} that follows its physical panel: it takes the panel rect of the display it is on
++     * (spanned or gapless), or the whole display in a single panel posture, and re-evaluates on every configuration
++     * change (resize, rotation). Platform code only sets group bounds from tests, so this does it itself.
++     */
++    static class PanelGroup extends DisplayAreaGroup {
++        private final DuoPanelGeometry.Spec mSpec;
++        private final int mIndex;
++
++        PanelGroup(WindowManagerService wms, String name, int featureId, DuoPanelGeometry.Spec spec, int index) {
++            super(wms, name, featureId);
++            mSpec = spec;
++            mIndex = index;
++        }
++
++        /**
++         * Crops the group's surface to its panel. A task surface is not cropped by its parents, so the input sink of an
++         * activity (touchable region = its crop) otherwise covers the whole display and swallows touches meant for the
++         * other panel and for home; transition animations also stay inside the panel.
++         */
++        @Override
++        void prepareSurfaces() {
++            super.prepareSurfaces();
++            final Rect bounds = getBounds();
++            if (mSurfaceControl != null && !bounds.isEmpty()) {
++                getSyncTransaction().setCrop(mSurfaceControl, new Rect(0, 0, bounds.width(), bounds.height()));
++            }
++        }
++
++        @Override
++        void resolveOverrideConfiguration(Configuration parent) {
++            super.resolveOverrideConfiguration(parent);
++            final Configuration resolved = getResolvedOverrideConfiguration();
++            final Rect bounds = resolved.windowConfiguration.getBounds();
++            if (mSpec == DuoPanelGeometry.DUO2 && !bounds.isEmpty()
++                    && !bounds.equals(parent.windowConfiguration.getBounds())
++                    && parent.densityDpi > 0) {
++                // All rotations have the same physical short edge on one glass panel.
++                // Fullscreen tasks inherit their smallest-width qualifier from this group.
++                resolved.smallestScreenWidthDp = Math.round(
++                        Math.min(bounds.width(), bounds.height())
++                                * (float) DisplayMetrics.DENSITY_DEFAULT / parent.densityDpi);
++            }
++        }
++
++        @Override
++        public void onConfigurationChanged(Configuration newParentConfig) {
++            super.onConfigurationChanged(newParentConfig);
++            final Rect display = newParentConfig.windowConfiguration.getBounds();
++            final int rotation = mDisplayContent != null ? mDisplayContent.getRotation() : 0;
++            final int[][] layout = DuoPanelGeometry.layout(
++                    mSpec, display.width(), display.height(), rotation);
++            final Rect bounds;
++            if (layout == null) {
++                bounds = new Rect();   // unknown size: fill the parent
++            } else {
++                final int[] r = layout[DuoPanelGeometry.mode(mSpec, display.width(), display.height())
++                        == DuoPanelGeometry.MODE_SINGLE ? DuoPanelGeometry.PANEL_0 : mIndex];
++                bounds = new Rect(display.left + r[0], display.top + r[1], display.left + r[2], display.top + r[3]);
++            }
++            if (!bounds.equals(getRequestedOverrideBounds())) {
++                setBounds(bounds);
++            }
++        }
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/DuoFoldController.java b/services/core/java/com/android/server/wm/DuoFoldController.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..c489898102c521bc1ff3173171c963103c340889
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/DuoFoldController.java
+@@ -0,0 +1,185 @@
++/*
++ * Copyright (C) 2026 The Duo-DE Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.wm;
++
++import android.app.Activity;
++import android.content.res.Configuration;
++import android.graphics.Rect;
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.os.UserHandle;
++import android.util.Slog;
++import android.view.Display;
++
++import com.android.internal.policy.DuoPanelGeometry;
++
++/** Owns the transient logical viewport while the Duo 2 compositor drives one physical panel. */
++final class DuoFoldController extends BroadcastReceiver {
++    private static final int BOTH = 2;
++    private static DuoFoldController sInstance;
++    private final WindowManagerService mWm;
++    private final DisplayContent mDisplay;
++    private final DuoPanelGeometry.Spec mSpec;
++    private int mComposition = BOTH;
++    private boolean mRegistered;
++    private int mConfirmActive = -1;
++    private final Runnable mEndConfirmation = this::endExpiredConfirmation;
++    private boolean mDefaultConstrained;
++    private final Rect mOriginalDefaultBounds = new Rect();
++    private int mPreviousWidth;
++    private int mPreviousHeight;
++
++    private DuoFoldController(WindowManagerService wm, DisplayContent display,
++            DuoPanelGeometry.Spec spec) {
++        mWm = wm;
++        mDisplay = display;
++        mSpec = spec;
++    }
++
++    static void attach(WindowManagerService wm, DisplayContent display, DuoPanelGeometry.Spec spec) {
++        DuoFoldController previous = sInstance;
++        DuoFoldController controller = new DuoFoldController(wm, display, spec);
++        sInstance = controller;
++        // Display policy construction holds the WM lock. Register with ActivityManager afterwards.
++        wm.mH.post(() -> {
++            if (previous != null && previous.mRegistered) {
++                wm.mContext.unregisterReceiver(previous);
++                previous.mRegistered = false;
++            }
++            if (sInstance != controller) return;
++            wm.mContext.registerReceiverAsUser(controller, UserHandle.SYSTEM,
++                    new IntentFilter("org.lineageos.duo.action.APPLY_POSTURE"),
++                    "org.lineageos.duo.permission.APPLY_POSTURE", wm.mH, Context.RECEIVER_EXPORTED);
++            controller.mRegistered = true;
++        });
++    }
++
++    @Override
++    public void onReceive(Context context, Intent intent) {
++        int next = intent.getIntExtra("composition", -1);
++        int active = intent.getIntExtra("confirmActivePanel", -1);
++        if (next < 0 || next > BOTH || active < -1 || active > 1 || (active >= 0 && next != BOTH)) return;
++        synchronized (mWm.mGlobalLock) {
++            if (mDisplay != mWm.getDefaultDisplayContentLocked()) return;
++            if (next != mComposition || active != mConfirmActive) applyLocked(next, active);
++            mWm.mH.removeCallbacks(mEndConfirmation);
++            if (active >= 0) mWm.mH.postDelayed(mEndConfirmation, 11000);
++        }
++        if (isOrderedBroadcast()) {
++            setResultCode(Activity.RESULT_OK);
++            if (active >= 0) setResultData("duo-fold-prompt-v1");
++        }
++    }
++
++    static TaskDisplayArea activeArea(DisplayContent display) {
++        DuoFoldController c = sInstance;
++        if (c == null || display != c.mDisplay || c.selectedPanel() == BOTH) return null;
++        int feature = c.selectedPanel() == 0 ? DuoDisplayAreaPolicyProvider.FEATURE_PANEL_0_TASKS
++                : DuoDisplayAreaPolicyProvider.FEATURE_PANEL_1_TASKS;
++        return display.getItemFromTaskDisplayAreas(tda -> tda.mFeatureId == feature ? tda : null);
++    }
++
++    static boolean isHidden(TaskFragment task) {
++        DuoFoldController c = sInstance;
++        if (c == null || c.selectedPanel() == BOTH) return false;
++        TaskDisplayArea area = task.getTaskDisplayArea();
++        if (area == null || area.getDisplayContent() != c.mDisplay) {
++            return false;
++        }
++        return area.mFeatureId == (c.selectedPanel() == 0
++                ? DuoDisplayAreaPolicyProvider.FEATURE_PANEL_1_TASKS
++                : DuoDisplayAreaPolicyProvider.FEATURE_PANEL_0_TASKS);
++    }
++
++    private int selectedPanel() {
++        return mConfirmActive >= 0 ? mConfirmActive : mComposition;
++    }
++
++    private void endExpiredConfirmation() {
++        synchronized (mWm.mGlobalLock) {
++            if (sInstance == this && mConfirmActive >= 0) applyLocked(mConfirmActive, -1);
++        }
++    }
++
++    static void updateDefaultBounds(TaskDisplayArea area, Configuration parent) {
++        DuoFoldController c = sInstance;
++        if (c == null || area.getDisplayContent() != c.mDisplay) return;
++        if (c.mConfirmActive < 0) {
++            if (c.mDefaultConstrained) {
++                c.mDefaultConstrained = false;
++                area.setBounds(c.mOriginalDefaultBounds);
++            }
++            return;
++        }
++        Rect display = parent.windowConfiguration.getBounds();
++        if (DuoPanelGeometry.mode(c.mSpec, display.width(), display.height())
++                != DuoPanelGeometry.MODE_SPANNED) return;
++        int[] r = DuoPanelGeometry.layout(c.mSpec, display.width(), display.height(),
++                c.mDisplay.getRotation())[c.mConfirmActive];
++        Rect bounds = new Rect(display.left + r[0], display.top + r[1], display.left + r[2], display.top + r[3]);
++        if (!c.mDefaultConstrained) {
++            c.mOriginalDefaultBounds.set(area.getRequestedOverrideBounds());
++            c.mDefaultConstrained = true;
++        }
++        if (!bounds.equals(area.getRequestedOverrideBounds())) area.setBounds(bounds);
++    }
++
++    private void applyLocked(int next, int active) {
++        int old = mComposition;
++        mComposition = next;
++        mConfirmActive = active;
++        if (old == BOTH && next != BOTH) {
++            mPreviousWidth = mDisplay.mBaseDisplayWidth;
++            mPreviousHeight = mDisplay.mBaseDisplayHeight;
++        }
++        boolean single = next != BOTH;
++        mWm.mDisplayManagerInternal.setDisplayScalingDisabled(Display.DEFAULT_DISPLAY,
++                single || mDisplay.mDisplayScalingDisabled);
++        int offset = (mSpec.panel + mSpec.hinge) / 2;
++        mWm.mDisplayManagerInternal.setDisplayOffsets(Display.DEFAULT_DISPLAY,
++                next == 0 ? -offset : next == 1 ? offset : 0, 0);
++        if (next != old) {
++            mDisplay.setDuoPostureSize(single ? mSpec.panel : mPreviousWidth,
++                    single ? mSpec.height : mPreviousHeight);
++        }
++        TaskDisplayArea base = mDisplay.getDefaultTaskDisplayArea();
++        if (base != null) updateDefaultBounds(base, base.getParent().getConfiguration());
++        if (selectedPanel() != BOTH) mDisplay.mDuoLastInputPanel = activeArea(mDisplay);
++        mWm.mRoot.ensureActivitiesVisible();
++        mWm.mRoot.resumeFocusedTasksTopActivities();
++        focusVisibleActivityOnSelectedPanel();
++        mWm.updateFocusedWindowLocked(WindowManagerService.UPDATE_FOCUS_NORMAL, true);
++        mWm.mWindowPlacerLocked.requestTraversal();
++        Slog.i("DuoPostureWM", "composition=" + next + " logical=" + mDisplay.mBaseDisplayWidth
++                + "x" + mDisplay.mBaseDisplayHeight);
++    }
++
++    private void focusVisibleActivityOnSelectedPanel() {
++        if (selectedPanel() == BOTH || mDisplay.isKeyguardLocked()) return;
++        final TaskDisplayArea panel = activeArea(mDisplay);
++        if (panel == null) return;
++        final TaskDisplayArea shared = mDisplay.getDefaultTaskDisplayArea();
++        // Both panels can be resumed already. A posture change can hide the old input
++        // target without a new resume callback to transfer its focused-app token.
++        final ActivityRecord top = mDisplay.getActivity(r -> r.isVisibleRequested() && r.canBeTopRunning()
++                && r.isFocusable() && (r.getTaskDisplayArea() == panel || r.getTaskDisplayArea() == shared),
++                true /* traverseTopToBottom */);
++        if (top != mDisplay.mFocusedApp) mDisplay.setFocusedApp(top);
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/InputMonitor.java b/services/core/java/com/android/server/wm/InputMonitor.java
+index 9e5ec45c7a0372f2bd67c5c267dd5fd5e069db28..9fc736c829d9f6fc6b51aac891857cbd4bf6e418 100644
+--- a/services/core/java/com/android/server/wm/InputMonitor.java
++++ b/services/core/java/com/android/server/wm/InputMonitor.java
+@@ -597,7 +597,8 @@ final class InputMonitor {
+                 // Handle edge-case for SUW where windows don't exist yet
+                 if (layer.getSurfaceControl() != null) {
+                     mRecentsAnimationInputConsumer.mWindowHandle.touchableRegion.set(
+-                            activeRecents.getBounds());
++                            layer.getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup
++                                    ? layer.getBounds() : activeRecents.getBounds());
+                     mRecentsAnimationInputConsumer.show(mInputTransaction, layer);
+                     mAddRecentsAnimationInputConsumerHandle = false;
+                 }
+diff --git a/services/core/java/com/android/server/wm/LaunchParamsUtil.java b/services/core/java/com/android/server/wm/LaunchParamsUtil.java
+index 6bf6668489b71c8a4a20c467861220ad8f53a05c..8a69bae23369cd46b6df1c28f84aa08bd95179da 100644
+--- a/services/core/java/com/android/server/wm/LaunchParamsUtil.java
++++ b/services/core/java/com/android/server/wm/LaunchParamsUtil.java
+@@ -320,10 +320,20 @@ class LaunchParamsUtil {
+             }
+         }
+ 
++        final int optionLaunchId = options != null ? options.getLaunchDisplayId() : INVALID_DISPLAY;
++        // Launcher3 names display 0 explicitly. Resolve a panel within that display before
++        // falling back to its spanning area. Explicit task areas and other displays take priority.
++        if (taskDisplayArea == null
++                && (optionLaunchId == INVALID_DISPLAY || optionLaunchId == DEFAULT_DISPLAY)) {
++            taskDisplayArea = DuoDisplayAreaPolicyProvider.panelForLaunch(
++                    supervisor.mRootWindowContainer.getDefaultDisplay(), source, activityRecord, task);
++            if (taskDisplayArea != null) {
++                logger.accept("display-area-from-source-bounds=" + taskDisplayArea);
++            }
++        }
++
+         // If task display area is not specified in options - try display id
+         if (taskDisplayArea == null) {
+-            final int optionLaunchId =
+-                    options != null ? options.getLaunchDisplayId() : INVALID_DISPLAY;
+             if (optionLaunchId != INVALID_DISPLAY) {
+                 final DisplayContent dc = supervisor.mRootWindowContainer
+                         .getDisplayContent(optionLaunchId);
+diff --git a/services/core/java/com/android/server/wm/RecentsAnimation.java b/services/core/java/com/android/server/wm/RecentsAnimation.java
+index 355f807e89105203c1a5e53f0afb19168a912875..e519a79a886ea5f3f403c55cee057f111e63bd96 100644
+--- a/services/core/java/com/android/server/wm/RecentsAnimation.java
++++ b/services/core/java/com/android/server/wm/RecentsAnimation.java
+@@ -47,7 +47,7 @@ class RecentsAnimation {
+ 
+     private final ActivityTaskSupervisor mTaskSupervisor;
+     private final ActivityStartController mActivityStartController;
+-    private final TaskDisplayArea mDefaultTaskDisplayArea;
++    private final TaskDisplayArea mTargetTaskDisplayArea;
+     private final Intent mTargetIntent;
+     private final ComponentName mRecentsComponent;
+     private final @Nullable String mRecentsFeatureId;
+@@ -60,7 +60,6 @@ class RecentsAnimation {
+             Intent targetIntent, ComponentName recentsComponent, @Nullable String recentsFeatureId,
+             int recentsUid) {
+         mTaskSupervisor = taskSupervisor;
+-        mDefaultTaskDisplayArea = atm.mRootWindowContainer.getDefaultTaskDisplayArea();
+         mActivityStartController = activityStartController;
+         mTargetIntent = targetIntent;
+         mRecentsComponent = recentsComponent;
+@@ -71,6 +70,15 @@ class RecentsAnimation {
+                 && recentsComponent.equals(targetIntent.getComponent())
+                         ? ACTIVITY_TYPE_RECENTS
+                         : ACTIVITY_TYPE_HOME;
++        final DisplayContent display = atm.mRootWindowContainer.getDefaultDisplay();
++        final TaskDisplayArea panel = mTargetActivityType == ACTIVITY_TYPE_RECENTS
++                ? DuoDisplayAreaPolicyProvider.navigationPanel(display, targetIntent.getSourceBounds())
++                : null;
++        // Preloading must never move the singleton switcher away from another panel.
++        final Task existing = panel == null ? null
++                : display.getRootTask(WINDOWING_MODE_UNDEFINED, ACTIVITY_TYPE_RECENTS);
++        mTargetTaskDisplayArea = existing != null ? existing.getTaskDisplayArea()
++                : panel != null ? panel : atm.mRootWindowContainer.getDefaultTaskDisplayArea();
+     }
+ 
+     /**
+@@ -81,7 +89,7 @@ class RecentsAnimation {
+     void preloadRecentsActivity() {
+         ProtoLog.d(WM_DEBUG_RECENTS_ANIMATIONS, "Preload recents with %s",
+                 mTargetIntent);
+-        Task targetRootTask = mDefaultTaskDisplayArea.getRootTask(WINDOWING_MODE_UNDEFINED,
++        Task targetRootTask = mTargetTaskDisplayArea.getRootTask(WINDOWING_MODE_UNDEFINED,
+                 mTargetActivityType);
+         ActivityRecord targetActivity = getTargetActivity(targetRootTask);
+         if (targetActivity != null) {
+@@ -102,7 +110,7 @@ class RecentsAnimation {
+                 ProtoLog.d(WM_DEBUG_RECENTS_ANIMATIONS, "Updated config=%s",
+                         targetActivity.getConfiguration());
+             }
+-        } else if (mDefaultTaskDisplayArea.getActivity(
++        } else if (mTargetTaskDisplayArea.getActivity(
+                 ActivityRecord::occludesParent, false /* traverseTopToBottom */) == null) {
+             // Skip because none of above activities can occlude the target activity. The preload
+             // should be done silently in background without being visible.
+@@ -111,7 +119,7 @@ class RecentsAnimation {
+             // Create the activity record. Because the activity is invisible, this doesn't really
+             // start the client.
+             startRecentsActivityInBackground("preloadRecents");
+-            targetRootTask = mDefaultTaskDisplayArea.getRootTask(WINDOWING_MODE_UNDEFINED,
++            targetRootTask = mTargetTaskDisplayArea.getRootTask(WINDOWING_MODE_UNDEFINED,
+                     mTargetActivityType);
+             targetActivity = getTargetActivity(targetRootTask);
+             if (targetActivity == null) {
+diff --git a/services/core/java/com/android/server/wm/RootWindowContainer.java b/services/core/java/com/android/server/wm/RootWindowContainer.java
+index fe3df57757395df7f7e344e4873a813565c90c2e..21cea1cee81c023baf977e9d86caf48eb85aec13 100644
+--- a/services/core/java/com/android/server/wm/RootWindowContainer.java
++++ b/services/core/java/com/android/server/wm/RootWindowContainer.java
+@@ -1960,6 +1960,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+         } finally {
+             mTaskSupervisor.endActivityVisibilityUpdate();
+             Trace.traceEnd(TRACE_TAG_WINDOW_MANAGER);
++            // Duo two panel policy: keep the home / spanned area under the panels unless it has something to show
++            DuoDisplayAreaPolicyProvider.updateOrder(getDefaultDisplay());
+         }
+     }
+ 
+@@ -3176,6 +3178,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                         MATCH_ATTACHED_TASK_OR_RECENT_TASKS_AND_RESTORE, options, onTop);
+                 options.setLaunchTaskId(candidateTaskId);
+                 if (canLaunchOnDisplay(r, task)) {
++                    DuoDisplayAreaPolicyProvider.moveToRequestedArea(task, options);
+                     return task.getRootTask();
+                 }
+             }
+@@ -3190,6 +3193,10 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+             final WindowContainerToken daToken = options.getLaunchTaskDisplayArea();
+             taskDisplayArea = daToken != null
+                     ? (TaskDisplayArea) WindowContainer.fromBinder(daToken.asBinder()) : null;
++            if (taskDisplayArea == null && r == null && candidateTask != null) {
++                taskDisplayArea = DuoDisplayAreaPolicyProvider.areaForTaskById(
++                        getDefaultDisplay(), candidateTask, options);
++            }
+             if (taskDisplayArea == null) {
+                 final int launchDisplayId = options.getLaunchDisplayId();
+                 if (launchDisplayId != INVALID_DISPLAY) {
+diff --git a/services/core/java/com/android/server/wm/Task.java b/services/core/java/com/android/server/wm/Task.java
+index 23c7366cb589fb8b7a935ad48cd2d745f78f93ef..ed4e95ab30799cc796c3dc6d815c0b00c6f94253 100644
+--- a/services/core/java/com/android/server/wm/Task.java
++++ b/services/core/java/com/android/server/wm/Task.java
+@@ -6019,7 +6019,11 @@ class Task extends TaskFragment {
+         }
+ 
+         // Set focus to the top running activity of this task and move all its parents to top.
++        if (tr.getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup) {
++            DuoDisplayAreaPolicyProvider.setForegroundSpan(tr.getDisplayContent(), null);
++        }
+         top.moveFocusableActivityToTop(reason);
++        final boolean spanned = DuoDisplayAreaPolicyProvider.activateSpannedTask(tr, top);
+ 
+         if (DEBUG_TRANSITION) Slog.v(TAG_TRANSITION, "Prepare to front transition: task=" + tr);
+         if (noAnimation) {
+@@ -6038,6 +6042,7 @@ class Task extends TaskFragment {
+ 
+         if (!deferResume) {
+             mRootWindowContainer.resumeFocusedTasksTopActivities();
++            if (spanned) DuoDisplayAreaPolicyProvider.finishSpannedFocus(tr, top, reason);
+         }
+     }
+ 
+diff --git a/services/core/java/com/android/server/wm/TaskDisplayArea.java b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+index e11614ee0d1f861052a5952321c276015cf185b7..f6074d38a57d400d963ce3d88326421f5b4b75c8 100644
+--- a/services/core/java/com/android/server/wm/TaskDisplayArea.java
++++ b/services/core/java/com/android/server/wm/TaskDisplayArea.java
+@@ -71,6 +71,14 @@ import java.util.function.Predicate;
+  * The children can be either {@link Task} or {@link TaskDisplayArea}.
+  */
+ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
++    @Override
++    public void onConfigurationChanged(Configuration parentConfig) {
++        super.onConfigurationChanged(parentConfig);
++        if (mFeatureId == android.window.DisplayAreaOrganizer.FEATURE_DEFAULT_TASK_CONTAINER) {
++            DuoFoldController.updateDefaultBounds(this, parentConfig);
++        }
++    }
++
+ 
+     // Cached reference to some special tasks we tend to get a lot so we don't need to loop
+     // through the list to find them.
+@@ -277,6 +285,11 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+     private void addChildTask(Task task, int position) {
+         if (DEBUG_ROOT_TASK) Slog.d(TAG_WM, "Set task=" + task + " on taskDisplayArea=" + this);
+ 
++        if (position >= getChildCount()
++                && getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup) {
++            DuoDisplayAreaPolicyProvider.setForegroundSpan(mDisplayContent, null);
++            mDisplayContent.mDuoHomeOverSpannedTask = false;
++        }
+         position = findPositionForRootTask(position, task, true /* adding */);
+ 
+         super.addChild(task, position);
+@@ -323,6 +336,13 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+         removeRootTaskReferenceIfNeeded(task);
+     }
+ 
++    /** Set by {@link DuoDisplayAreaPolicyProvider} on the area that hosts home when the two panel policy is on. */
++    private boolean mDuoPanelsActive;
++
++    void setDuoPanelsActive(boolean active) {
++        mDuoPanelsActive = active;
++    }
++
+     @Override
+     boolean isOnTop() {
+         // Considered always on top
+@@ -365,6 +385,22 @@ final class TaskDisplayArea extends DisplayArea<WindowContainer> {
+                 && !getParent().isOnTop()) {
+             includingParents = false;
+         }
++        if (mDuoPanelsActive && moveToTop && child.isActivityTypeHome()) {
++            // Duo two panel policy: Home does not cover the panels, it reveals itself on the focused panel only.
++            includingParents = false;
++            DuoDisplayAreaPolicyProvider.minimizeFocusedPanel(mDisplayContent);
++        }
++        if (position != POSITION_BOTTOM && moveToTop
++                && getRootDisplayArea() instanceof DuoDisplayAreaPolicyProvider.PanelGroup) {
++            if (DuoDisplayAreaPolicyProvider.hasForegroundSpan(mDisplayContent)) {
++                includingParents = false;
++            } else {
++                mDisplayContent.mDuoHomeOverSpannedTask = false;
++                if (child.isForceHidden()) {
++                    child.setForceHidden(Task.FLAG_FORCE_HIDDEN_FOR_DUO_HOME, false /* set */);
++                }
++            }
++        }
+         final int targetPosition = findPositionForRootTask(position, child, false /* adding */);
+         super.positionChildAt(targetPosition, child, false /* includingParents */);
+ 
+diff --git a/services/core/java/com/android/server/wm/TaskFragment.java b/services/core/java/com/android/server/wm/TaskFragment.java
+index d84d8882a586bfbe60df7f8cada0d8d3ee965d02..e4234ab3d9c97070dbd3a63438860d537aff58d2 100644
+--- a/services/core/java/com/android/server/wm/TaskFragment.java
++++ b/services/core/java/com/android/server/wm/TaskFragment.java
+@@ -427,11 +427,13 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+     static final int FLAG_FORCE_HIDDEN_FOR_PINNED_TASK = 1;
+     static final int FLAG_FORCE_HIDDEN_FOR_TASK_ORG = 1 << 1;
+     static final int FLAG_FORCE_HIDDEN_FOR_TASK_FRAGMENT_ORG = 1 << 2;
++    static final int FLAG_FORCE_HIDDEN_FOR_DUO_HOME = 1 << 3;
+ 
+     @IntDef(prefix = {"FLAG_FORCE_HIDDEN_"}, value = {
+             FLAG_FORCE_HIDDEN_FOR_PINNED_TASK,
+             FLAG_FORCE_HIDDEN_FOR_TASK_ORG,
+             FLAG_FORCE_HIDDEN_FOR_TASK_FRAGMENT_ORG,
++            FLAG_FORCE_HIDDEN_FOR_DUO_HOME,
+     }, flag = true)
+     @interface FlagForceHidden {}
+     protected int mForceHiddenFlags = 0;
+@@ -1027,7 +1029,7 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+      * Returns whether this TaskFragment is currently forced to be hidden for any reason.
+      */
+     protected boolean isForceHidden() {
+-        return mForceHiddenFlags != 0;
++        return mForceHiddenFlags != 0 || DuoFoldController.isHidden(this);
+     }
+ 
+     /**
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index 3bd9b9cd7fc7d806d6460e3bfe53a485320ab5c1..9223a09fc80d5ec334508268cb4a02ca5c1f43c8 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -283,6 +283,9 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+      */
+     private ArrayMap<ActivityRecord, Task> mTransientLaunches = null;
+ 
++    /** Panel captured by the trusted integrated Recents launch, stable until this transition ends. */
++    @Nullable TaskDisplayArea mDuoRecentsPanel;
++
+     /**
+      * The tasks that may be occluded by the transient activity. Assume the task stack is
+      * [Home, A(opaque), B(opaque), C(translucent)] (bottom to top), and Home is started in a
+@@ -475,7 +478,10 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                 + "transient-launch restoreBelowTaskId=%d", mSyncId, activity, restoreBelowTaskId);
+ 
+         final Task transientLaunchRootTask = activity.getRootTask();
+-        final WindowContainer<?> parent = restoreBelow != null ? restoreBelow.getParent()
++        // Home lives on the display-wide area. Its restoration anchor must stay a sibling;
++        // the app surfaces being animated live in the gesture's panel instead.
++        final WindowContainer<?> parent = mDuoRecentsPanel != null ? mDuoRecentsPanel
++                : restoreBelow != null ? restoreBelow.getParent()
+                 : (transientLaunchRootTask != null ? transientLaunchRootTask.getParent() : null);
+         if (parent != null) {
+             // Collect all visible tasks which can be occluded by the transient activity to
+@@ -496,6 +502,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                         collect(t);
+                     }
+                 }
++                if (mDuoRecentsPanel != null) return false;
+                 return restoreBelow != null
+                         // Stop at the restoreBelow task
+                         ? t == restoreBelow
+@@ -2822,7 +2829,8 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                         || activityType == ACTIVITY_TYPE_RECENTS;
+                 if (isRecents && recentsTask == null) {
+                     recentsTask = task;
+-                } else if (!isRecents && topNonRecentsTask == null) {
++                } else if (!isRecents && topNonRecentsTask == null
++                        && (mDuoRecentsPanel == null || task.getTaskDisplayArea() == mDuoRecentsPanel)) {
+                     topNonRecentsTask = task;
+                 }
+             }
+@@ -2841,7 +2849,7 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+ 
+         // The rest of this function handles nav-bar reparenting
+ 
+-        if (!dc.getDisplayPolicy().shouldAttachNavBarToAppDuringTransition()
++        if (mDuoRecentsPanel != null || !dc.getDisplayPolicy().shouldAttachNavBarToAppDuringTransition()
+                 // Skip the case where the nav bar is controlled by fade rotation.
+                 || dc.getAsyncRotationController() != null) {
+             return;
+@@ -3066,6 +3074,12 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+             ArrayMap<WindowContainer, ChangeInfo> changes) {
+         final WindowContainer<?> target = targetChange.mContainer;
+         final WindowContainer<?> parent = target.getParent();
++        // Shell hides a closing target's surface. The physical panel stays present when its
++        // last app closes so a later app can draw over Home in the same panel.
++        if (parent.asTaskDisplayArea() != null
++                && parent.getParent() instanceof DuoDisplayAreaPolicyProvider.PanelGroup) {
++            return false;
++        }
+         final ChangeInfo parentChange = changes.get(parent);
+         if (!parent.canCreateRemoteAnimationTarget()
+                 || parentChange == null || !parentChange.hasChanged()) {
+diff --git a/services/core/java/com/android/server/wm/WindowContainerVisibilityHelperImpl.java b/services/core/java/com/android/server/wm/WindowContainerVisibilityHelperImpl.java
+index 14dbbc42efbfc38276aab3e165b63de03cdd85dc..8039b7a522fc7e432494dd962314e1d80e9660eb 100644
+--- a/services/core/java/com/android/server/wm/WindowContainerVisibilityHelperImpl.java
++++ b/services/core/java/com/android/server/wm/WindowContainerVisibilityHelperImpl.java
+@@ -49,11 +49,24 @@ final class WindowContainerVisibilityHelperImpl implements WindowContainerVisibi
+         mService = service;
+     }
+ 
++    /** The panel Home flag takes effect when Shell finishes animating the outgoing app. */
++    private boolean isTransientDuoHomeTask(TaskFragment current) {
++        if (current.mForceHiddenFlags != TaskFragment.FLAG_FORCE_HIDDEN_FOR_DUO_HOME
++                || DuoFoldController.isHidden(current)) {
++            return false;
++        }
++        final Task task = current.asTask();
++        return task != null && task.isRootTask() && isPermittedInLockTask(task)
++                && current.mTransitionController.isTransientVisible(task);
++    }
++
+     @Override
+     @TaskFragment.TaskFragmentVisibility
+     public int getTaskFragmentVisibility(@NonNull TaskFragment current,
+             @Nullable ActivityRecord starting) {
+-        if (!current.isAttached() || current.isForceHidden()) {
++        if (!current.isAttached()
++                || (current.isForceHidden() && !isTransientDuoHomeTask(current))
++                || DuoDisplayAreaPolicyProvider.isCoveredBySpan(current, starting)) {
+             return TASK_FRAGMENT_VISIBILITY_INVISIBLE;
+         }
+ 
+diff --git a/services/core/java/com/android/server/wm/WindowOrganizerController.java b/services/core/java/com/android/server/wm/WindowOrganizerController.java
+index 2339875b4c8cc8cefa2a67b2bae29e21a39cd64e..7b5c130aee6a594e1a3eeb0b14e56d381aa22c1a 100644
+--- a/services/core/java/com/android/server/wm/WindowOrganizerController.java
++++ b/services/core/java/com/android/server/wm/WindowOrganizerController.java
+@@ -828,6 +828,7 @@ class WindowOrganizerController extends IWindowOrganizerController.Stub
+                             isInLockTaskMode, caller, t.getErrorCallbackToken(),
+                             t.getTaskFragmentOrganizer());
+                 }
++                DuoDisplayAreaPolicyProvider.restoreSpannedTaskAfterOverview(hops);
+             }
+             if (transition != null && transition.applyDisplayContentClearIfNeeded()) {
+                 effects |= TRANSACT_EFFECTS_LIFECYCLE;
+diff --git a/services/proguard.flags b/services/proguard.flags
+index 36d0f05f86eed927d4c0cd17b676a6b8ac048c4c..4c7b065ba916ef3d5374bf7f4c24bcc317a6fd0b 100644
+--- a/services/proguard.flags
++++ b/services/proguard.flags
+@@ -9,6 +9,11 @@
+ -allowaccessmodification
+ 
+ # Process entrypoint
++# WindowManager instantiates this provider by its class name in framework resources.
++-keep public class com.android.server.wm.DuoDisplayAreaPolicyProvider {
++    public <init>();
++}
++
+ -keep class com.android.server.SystemServer {
+   public static void main(java.lang.String[]);
+ }
+diff --git a/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java b/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java
+index 23f75dece7f3fd0f76067c13a3133ec8c74a89ff..12cf9c0838881fbf9476951aa863b3c95aaeb0a9 100644
+--- a/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java
++++ b/services/tests/wmtests/src/com/android/server/wm/ActivityStarterTests.java
+@@ -1334,7 +1334,7 @@ public final class ActivityStarterTests extends ActivityStarterTestBase {
+                 .setUserId(10)
+                 .build();
+ 
+-        final int result = starter.recycleTask(task, null, null, null);
++        final int result = starter.recycleTask(task, null, null, null, false /* peerWebLink */);
+         assertThat(result == START_SUCCESS).isTrue();
+         assertThat(starter.mAddingToTask).isTrue();
+     }
+@@ -1357,10 +1357,24 @@ public final class ActivityStarterTests extends ActivityStarterTestBase {
+         doReturn(launchRootTask).when(starter).getOrCreateRootTask(eq(starter.mStartActivity),
+                 anyInt(), eq(task), any());
+ 
+-        starter.recycleTask(task, topActivity, task, null);
++        starter.recycleTask(task, topActivity, task, null, false /* peerWebLink */);
+         assertThat(rootTask == task.getRootTask()).isTrue();
+     }
+ 
++    @Test
++    public void testPeerWebLinkDeliversMatchingRootIntent() {
++        final ActivityStarter starter = prepareStarter(0 /* flags */);
++        final ActivityRecord handler = new ActivityBuilder(mAtm).setCreateTask(true).build();
++        final Task task = handler.getTask();
++        task.setIntent(handler);
++        starter.mStartActivity = handler;
++        assertThat(task.isSameIntentFilter(handler)).isTrue();
++        starter.complyActivityFlags(task, handler, null, false /* peerWebLink */);
++        assertThat(starter.mAddingToTask).isFalse();
++        starter.complyActivityFlags(task, handler, null, true /* peerWebLink */);
++        assertThat(starter.mAddingToTask).isTrue();
++    }
++
+     @Test
+     public void testRecycleTaskWakeUpWhenDreaming() {
+         doNothing().when(mWm.mAtmService.mTaskSupervisor).wakeUp(anyInt(), anyString());

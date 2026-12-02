@@ -1,0 +1,38 @@
+From 7dd0dc401636cff8ecdf7ce1c1d3234fcc0430c7 Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 13:08:24 -0800
+Subject: [PATCH] Use the Lineage charger artwork already selected by the Duo
+ product
+
+The PHH Make artwork and Lineage Soong artwork install to the same product path. Use the Lineage animation and its required images as the implementation of the existing PHH product package.
+---
+ charger/Android.mk | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/charger/Android.mk b/charger/Android.mk
+index cc18272..f3784c5 100644
+--- a/charger/Android.mk
++++ b/charger/Android.mk
+@@ -19,6 +19,10 @@ LOCAL_PATH := $(call my-dir)
+ 
+ ### pixel_charger_res_images ###
+ ifneq ($(strip $(LOCAL_CHARGER_NO_UI)),true)
++ifeq ($(TARGET_PRODUCT),lineage_gsi_duo2)
++_img_modules := lineage_charger_animation
++_anim_modules :=
++else
+ define _add-product-charger-image
+ include $$(CLEAR_VARS)
+ LOCAL_MODULE := pixel_charger_res_images_charger_$(notdir $(1))
+@@ -55,6 +59,8 @@ _anim_modules :=
+ $(foreach _txt, $(call find-subdir-subdir-files, "values/charger", "*.txt"), \
+   $(eval $(call _add-product-charger-animation-file,$(_txt))))
+ 
++endif
++
+ include $(CLEAR_VARS)
+ LOCAL_MODULE := product_charger_res_images
+ LOCAL_MODULE_TAGS := optional
+-- 
+2.43.0
+

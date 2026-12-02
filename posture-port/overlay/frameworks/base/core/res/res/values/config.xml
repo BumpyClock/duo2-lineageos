@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_display_features" translatable="false">hinge-[1344,0,1410,1892]</string>
+    <bool name="config_isDisplayHingeAlwaysSeparating">true</bool>
+    <integer-array name="config_deviceTabletopRotations">
+        <item>90</item>
+        <item>270</item>
+    </integer-array>
+    <string-array name="config_device_state_postures" translatable="false">
+        <item>0:1</item> <!-- Closed -->
+        <item>1:2</item> <!-- Book -->
+        <item>2:3</item> <!-- Flat -->
+        <item>3:2</item> <!-- Reverse book or tent -->
+        <item>4:1</item> <!-- Back to back -->
+        <item>255:1</item> <!-- Sensor unavailable -->
+    </string-array>
+</resources>

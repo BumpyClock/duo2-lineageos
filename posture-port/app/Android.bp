@@ -1,0 +1,15 @@
+android_app {
+    name: "DuoPosture",
+    manifest: "AndroidManifest.xml",
+    srcs: ["src/**/*.java"],
+    static_libs: [
+        "vendor.surface.displaytopology-V1.0-java",
+        "vendor.surface.touchpen-V1.0-java",
+    ],
+    optimize: {
+        proguard_flags_files: ["fold-confirmation.proguard"],
+    },
+    certificate: "platform",
+    platform_apis: true,
+    system_ext_specific: true,
+}

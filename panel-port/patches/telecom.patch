@@ -1,0 +1,183 @@
+Project: LineageOS/android_packages_services_Telecomm
+Base: d75099ec2298dff41dd7607c667344990c52e044
+
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index cbd0dc521d4bea1e63a605aa6a116c7dc23bf19c..3f492bf919f1f1e0624703f1ae5777e521140d22 100644
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -26,6 +26,7 @@
+     <protected-broadcast android:name="android.telecom.action.VOIP_CALL_LOG_PREFERENCE"/>
+ 
+     <uses-permission android:name="android.permission.HIDE_NON_SYSTEM_OVERLAY_WINDOWS"/>
++    <uses-permission android:name="surface.permission.USE_OEM_PRIVATE_SENSORS"/>
+ 
+     <!-- Prevents the activity manager from delaying any activity-start
+          requests by this package, including requests immediately after
+diff --git a/shim/AndroidManifest.xml b/shim/AndroidManifest.xml
+index a7ef1fb87be36e65a582807ac2a2c783d19ee507..26042e917089ac801cf93d94d83a0ba2f799c04c 100644
+--- a/shim/AndroidManifest.xml
++++ b/shim/AndroidManifest.xml
+@@ -26,6 +26,7 @@
+     <protected-broadcast android:name="android.telecom.action.VOIP_CALL_LOG_PREFERENCE"/>
+ 
+     <uses-permission android:name="android.permission.HIDE_NON_SYSTEM_OVERLAY_WINDOWS"/>
++    <uses-permission android:name="surface.permission.USE_OEM_PRIVATE_SENSORS"/>
+ 
+     <!-- Prevents the activity manager from delaying any activity-start
+          requests by this package, including requests immediately after
+diff --git a/src/com/android/server/telecom/CallsManager.java b/src/com/android/server/telecom/CallsManager.java
+index 160ee06f920a15a27d998e208549d0cee7d39b2c..6b336c0c598d2d30e84cd498171a435e61462ca9 100644
+--- a/src/com/android/server/telecom/CallsManager.java
++++ b/src/com/android/server/telecom/CallsManager.java
+@@ -871,6 +871,7 @@ public class CallsManager extends Call.ListenerBase
+ 
+         // This is first to ensure we bind to BT and other ICS first for onCallAdded
+         mListeners.add(mInCallController);
++        DuoFoldAnswer.attach(this, context);
+         mListeners.add(mInCallWakeLockController);
+         mListeners.add(statusBarNotifier);
+         mListeners.add(mCallLogManager);
+diff --git a/src/com/android/server/telecom/DuoFoldAnswer.java b/src/com/android/server/telecom/DuoFoldAnswer.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ed759e95b34275be24f2690cbb96b492f15579e
+--- /dev/null
++++ b/src/com/android/server/telecom/DuoFoldAnswer.java
+@@ -0,0 +1,112 @@
++package com.android.server.telecom;
++
++import android.content.Context;
++import android.hardware.Sensor;
++import android.hardware.SensorEvent;
++import android.hardware.SensorEventListener;
++import android.hardware.SensorManager;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.PowerManager;
++import android.os.UserHandle;
++import android.os.UserManager;
++import android.provider.Settings;
++import android.telecom.Log;
++
++final class DuoFoldAnswer extends CallsManagerListenerBase {
++    private final CallsManager calls;
++    private final Context context;
++    private final SensorManager sensors;
++    private final Sensor posture;
++    private final Handler main = new Handler(Looper.getMainLooper());
++    private final Runnable update = this::updateListener;
++    private RingingGesture listening;
++
++    static void attach(CallsManager calls, Context context) {
++        if (!"surfaceduo2".equals(Build.HARDWARE)) return;
++        SensorManager sensors = context.getSystemService(SensorManager.class);
++        if (sensors == null) return;
++        for (Sensor sensor : sensors.getSensorList(Sensor.TYPE_ALL)) {
++            if ("microsoft.sensor.posture".equals(sensor.getStringType())) {
++                calls.addListener(new DuoFoldAnswer(calls, context, sensors, sensor));
++                return;
++            }
++        }
++    }
++
++    private DuoFoldAnswer(CallsManager calls, Context context, SensorManager sensors,
++            Sensor posture) {
++        this.calls = calls;
++        this.context = context;
++        this.sensors = sensors;
++        this.posture = posture;
++    }
++
++    @Override public void onCallAdded(Call call) { main.post(update); }
++    @Override public void onCallRemoved(Call call) { main.post(update); }
++    @Override public void onCallStateChanged(Call call, int before, int after) {
++        if (before == CallState.RINGING || after == CallState.RINGING) main.post(update);
++    }
++
++    @Override public void onExternalCallChanged(Call call, boolean external) {
++        main.post(update);
++    }
++
++    private Call ringingCall() {
++        Call call = calls.getFirstCallWithState(null, true, CallState.RINGING);
++        if (call == null || !call.isIncoming() || call.isExternalCall() || call.isSelfManaged()) {
++            return null;
++        }
++        UserHandle user = call.getAssociatedUser();
++        UserHandle current = calls.getCurrentUserHandle();
++        if (user == null || current == null) return null;
++        return current.equals(user) || current.equals(context.getSystemService(UserManager.class)
++                .getProfileParent(user)) ? call : null;
++    }
++
++    private void updateListener() {
++        synchronized (calls.getLock()) {
++            Call call = ringingCall();
++            if (listening != null && call == listening.call) return;
++            if (listening != null) {
++                sensors.unregisterListener(listening);
++                listening = null;
++            }
++            if (call == null) return;
++            RingingGesture listener = new RingingGesture(call);
++            if (sensors.registerListener(listener, posture, SensorManager.SENSOR_DELAY_NORMAL, main)) {
++                listening = listener;
++            } else {
++                Log.w(this, "Could not listen for the Surface fold gesture");
++            }
++        }
++    }
++
++    private final class RingingGesture implements SensorEventListener {
++        final Call call;
++        final DuoRingPosture gesture = new DuoRingPosture();
++        boolean answered;
++
++        RingingGesture(Call call) {
++            this.call = call;
++        }
++
++        @Override public void onSensorChanged(SensorEvent event) {
++            synchronized (calls.getLock()) {
++                if (listening != this || answered || event.values.length == 0
++                        || !gesture.foldedBack(event.values[0])) return;
++                if (call != ringingCall() || !context.getSystemService(PowerManager.class)
++                        .isInteractive()) return;
++                String value = Settings.Global.getString(context.getContentResolver(),
++                        "auto_answer_in_flip");
++                if (value != null && !Boolean.parseBoolean(value)) return;
++                answered = true;
++                calls.answerCall(call, call.getVideoState());
++                calls.getInCallController().bringToForeground(false, call.getAssociatedUser());
++            }
++        }
++
++        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
++    }
++}
+diff --git a/src/com/android/server/telecom/DuoRingPosture.java b/src/com/android/server/telecom/DuoRingPosture.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..40be08e45d367d8d7ac7dce0711adc8939b18f78
+--- /dev/null
++++ b/src/com/android/server/telecom/DuoRingPosture.java
+@@ -0,0 +1,20 @@
++package com.android.server.telecom;
++
++final class DuoRingPosture {
++    private boolean wasFlip;
++    private boolean armed;
++
++    boolean foldedBack(float sample) {
++        if (!Float.isFinite(sample) || sample != (int) sample || sample < 0 || sample > 16) {
++            return false;
++        }
++        int posture = (int) sample;
++        // 0..6 are closed, peek, book, palette and flat. 7..16 use one screen,
++        // including brochure, tent and ramp. Only the four flip postures answer.
++        if (posture < 7) armed = true;
++        boolean flip = posture >= 9 && posture <= 12;
++        boolean entered = armed && flip && !wasFlip;
++        wasFlip = flip;
++        return entered;
++    }
++}

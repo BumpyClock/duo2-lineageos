@@ -1,0 +1,7 @@
+<resources>
+    <string name="active_screen">Active screen</string>
+    <string name="automatic">Automatic</string>
+    <string name="left">Left screen</string>
+    <string name="right">Right screen</string>
+    <string name="both">Both screens</string>
+</resources>

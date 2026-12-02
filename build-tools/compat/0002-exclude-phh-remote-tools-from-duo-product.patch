@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 12:00:00 -0800
+Subject: [PATCH] Exclude phh remote maintenance tools from the Duo image
+
+Adapt the product rule from RestlessOS change 0044. Keep the vendor source checkout intact.
+---
+diff --git a/base.mk b/base.mk
+index bc4289b..ee55992 100644
+--- a/base.mk
++++ b/base.mk
+@@ -200,12 +200,6 @@ PRODUCT_COPY_FILES += \
+     device/phh/treble/privapp-permissions-me.phh.treble.app.xml:system/etc/permissions/privapp-permissions-me.phh.treble.app.xml \
+     device/phh/treble/sysconfig-me.phh.treble.app.xml:system/etc/sysconfig/sysconfig-me.phh.treble.app.xml
+
+-# Remote debugging
+-PRODUCT_COPY_FILES += \
+-    device/phh/treble/remote/dbclient:system/bin/dbclient \
+-    device/phh/treble/remote/phh-remotectl.rc:system/etc/init/phh-remotectl.rc \
+-    device/phh/treble/remote/phh-remotectl.sh:system/bin/phh-remotectl.sh \
+-
+ PRODUCT_PACKAGES += \
+     android.hardware.biometrics.fingerprint@2.1-service.oppo.compat \
+     android.hardware.biometrics.fingerprint@2.1-service.oplus.compat \

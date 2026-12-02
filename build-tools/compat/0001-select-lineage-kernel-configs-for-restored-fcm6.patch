@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 12:00:00 -0800
+Subject: [PATCH] Restrict restored FCM 6 to kernel definitions in the Lineage 24 tree
+
+The Duo uses FCM 5 with the Android R 5.4 kernel. The adjacent legacy HAL
+patch also restores FCM 6. Lineage 24 retains its S 4.19, 5.4 and 5.10
+definitions. Use those without introducing kernel sources from P and Q.
+---
+--- a/compatibility_matrices/Android.bp
++++ b/compatibility_matrices/Android.bp
+@@ -93,9 +93,6 @@
+         "compatibility_matrix.6.xml",
+     ],
+     kernel_configs: [
+-        "kernel_config_p_4.4",
+-        "kernel_config_q_4.9",
+-        "kernel_config_s_4.14",
+         "kernel_config_s_4.19",
+         "kernel_config_s_5.4",
+         "kernel_config_s_5.10",

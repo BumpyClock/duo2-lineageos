@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-state-config>
+    <device-state>
+        <identifier>0</identifier>
+        <name>CLOSED</name>
+        <properties>
+            <property>com.android.server.policy.PROPERTY_FOLDABLE_HARDWARE_CONFIGURATION_FOLD_IN_CLOSED</property>
+        </properties>
+        <flags />
+        <conditions>
+            <sensor>
+                <type>android.sensor.hinge_angle</type>
+                <name>Surface Hinge Angle</name>
+                <value>
+                    <min-inclusive>0</min-inclusive>
+                    <max>8</max>
+                </value>
+            </sensor>
+        </conditions>
+    </device-state>
+    <device-state>
+        <identifier>1</identifier>
+        <name>BOOK</name>
+        <properties>
+            <property>com.android.server.policy.PROPERTY_FOLDABLE_HARDWARE_CONFIGURATION_FOLD_IN_HALF_OPEN</property>
+        </properties>
+        <flags />
+        <conditions>
+            <sensor>
+                <type>android.sensor.hinge_angle</type>
+                <name>Surface Hinge Angle</name>
+                <value>
+                    <min-inclusive>8</min-inclusive>
+                    <max>170</max>
+                </value>
+            </sensor>
+        </conditions>
+    </device-state>
+    <device-state>
+        <identifier>2</identifier>
+        <name>FLAT</name>
+        <properties>
+            <property>com.android.server.policy.PROPERTY_FOLDABLE_HARDWARE_CONFIGURATION_FOLD_IN_OPEN</property>
+        </properties>
+        <flags />
+        <conditions>
+            <sensor>
+                <type>android.sensor.hinge_angle</type>
+                <name>Surface Hinge Angle</name>
+                <value>
+                    <min-inclusive>170</min-inclusive>
+                    <max>190</max>
+                </value>
+            </sensor>
+        </conditions>
+    </device-state>
+    <device-state>
+        <identifier>3</identifier>
+        <name>REVERSE_BOOK</name>
+        <properties />
+        <flags />
+        <conditions>
+            <sensor>
+                <type>android.sensor.hinge_angle</type>
+                <name>Surface Hinge Angle</name>
+                <value>
+                    <min-inclusive>190</min-inclusive>
+                    <max>352</max>
+                </value>
+            </sensor>
+        </conditions>
+    </device-state>
+    <device-state>
+        <identifier>4</identifier>
+        <name>BACK_TO_BACK</name>
+        <properties />
+        <flags />
+        <conditions>
+            <sensor>
+                <type>android.sensor.hinge_angle</type>
+                <name>Surface Hinge Angle</name>
+                <value>
+                    <min-inclusive>352</min-inclusive>
+                    <max-inclusive>360</max-inclusive>
+                </value>
+            </sensor>
+        </conditions>
+    </device-state>
+    <device-state>
+        <identifier>255</identifier>
+        <name>UNKNOWN</name>
+        <properties />
+        <flags />
+        <conditions />
+    </device-state>
+</device-state-config>

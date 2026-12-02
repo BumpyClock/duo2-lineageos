@@ -1,0 +1,31 @@
+From c0a0e55900cc140ea1e2501ed98d6cfef5a0b88a Mon Sep 17 00:00:00 2001
+From: Duo 2 Build <duo2@localhost>
+Date: Sun, 29 Nov 2026 17:23:08 -0800
+Subject: [PATCH] Use EXT4 for the Duo virtualization APEX payload
+
+The Microsoft 5.4.86 EROFS kernel rejects incompatibility bit 0x2. Preserve the existing APEX contents, signed module and bootstrap policy.
+
+Change-Id: Ie3f785befaeb3ce6841c6ab942ab058e3b0bf38e
+---
+ build/apex/Android.bp | 5 +----
+ 1 file changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/build/apex/Android.bp b/build/apex/Android.bp
+index f24eb80..6dbbc99 100644
+--- a/build/apex/Android.bp
++++ b/build/apex/Android.bp
+@@ -201,10 +201,7 @@ apex_defaults {
+         default: unset,
+     }),
+ 
+-    payload_fs_type: "erofs",
+-    erofs: {
+-        pcluster_size: 32768,
+-    },
++    payload_fs_type: "ext4",
+ }
+ 
+ apex_defaults {
+-- 
+2.43.0
+
